@@ -57,6 +57,7 @@
        <ComboBoxItem Content="English"/>
       </ComboBox>
       <Button Content="?" Click="ConnectionGuide_Click" Padding="9,6" Margin="0,2,6,2" FontSize="11.5" ToolTip="{DynamicResource setup_help}"/>
+      <Button x:Name="CheckUpdatesButton" Content="{DynamicResource ota_btn}" Click="CheckUpdates_Click" Padding="9,6" Margin="0,2,6,2" FontSize="11.5" ToolTip="{DynamicResource ota_tooltip}"/>
       <Button x:Name="ModeToggleButton" Content="{DynamicResource s_45e2a6940134}" Click="ModeToggle_Click" Padding="11,6" Margin="0,2,8,2"
               Background="{DynamicResource BgCardBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" Foreground="{DynamicResource AccentPrimaryBrush}" FontWeight="SemiBold" FontSize="11.5" ToolTip="{DynamicResource s_ab483afe53b9}"/>
      </StackPanel>
@@ -1035,6 +1036,7 @@
          <Button Content="{DynamicResource s_4bd70174370f}" Padding="8,4" Margin="0,0,4,0" Click="OpenLogsFolder_Click" FontSize="10.5" ToolTip="{DynamicResource s_4fd11f0e280c}"/>
          <Button Content="{DynamicResource s_a04d10c3daaf}" Padding="8,4" Margin="0,0,4,0" Click="CopyLastErrors_Click" FontSize="10.5" ToolTip="{DynamicResource s_162e2366d4e0}"/>
          <Button Content="📦 ZIP" Padding="8,4" Margin="0,0,4,0" Click="ExportDiagnostics_Click" FontSize="10.5" ToolTip="{DynamicResource s_c956d7a97396}"/>
+         <Button x:Name="UploadDiagnosticsButton" Content="{DynamicResource diag_upload_btn}" Padding="8,4" Margin="0,0,4,0" Click="UploadDiagnostics_Click" FontSize="10.5" ToolTip="{DynamicResource diag_upload_tooltip}"/>
          <Button Content="{DynamicResource s_70977f4262cf}" Padding="8,4" Margin="0" Click="ClearLog_Click" FontSize="10.5"/>
         </StackPanel>
         <TextBlock Text="{DynamicResource s_97c459a6bb7c}" FontSize="15.5" FontWeight="SemiBold" VerticalAlignment="Center"/>

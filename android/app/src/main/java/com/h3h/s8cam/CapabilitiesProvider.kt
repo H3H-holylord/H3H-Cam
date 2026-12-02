@@ -14,11 +14,21 @@ class CapabilitiesProvider : ContentProvider() {
     override fun onCreate() = true
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
-        if (method != "capabilities") return Bundle().apply { putString("error", "unknown method") }
-        val api = arg?.takeIf { it in listOf("auto", "camera2", "camera1") }
-        val json = buildJson(requireNotNull(context), api)
-        return Bundle().apply {
-            putString("data", Base64.encodeToString(json.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+        return when (method) {
+            "capabilities" -> {
+                val api = arg?.takeIf { it in listOf("auto", "camera2", "camera1") }
+                val json = buildJson(requireNotNull(context), api)
+                Bundle().apply {
+                    putString("data", Base64.encodeToString(json.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+                }
+            }
+            "camera_dump" -> {
+                val json = CameraDiagnosticsDump.buildJson(requireNotNull(context))
+                Bundle().apply {
+                    putString("data", Base64.encodeToString(json.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+                }
+            }
+            else -> Bundle().apply { putString("error", "unknown method") }
         }
     }
 

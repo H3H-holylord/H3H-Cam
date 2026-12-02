@@ -1,18 +1,19 @@
 ![H3H Cam](docs/banner.svg)
 
-# Your Android phone as a Studio Camera & Microphone for Windows · 5.0.4 CineAtelier Studio
+# Your Android phone as a Studio Camera & Microphone for Windows · 5.0.5 CineAtelier Studio
 
 [Русский](README.md) · **English**
 
-**H3H Cam 5.0.4** turns an Android phone into a low-latency camera and 48 kHz microphone for streaming, OBS Studio, video calls and recording. All camera, color and audio controls live on Windows while the phone captures and hardware-encodes video.
+**H3H Cam 5.0.5** turns an Android phone into a low-latency camera and 48 kHz microphone for streaming, OBS Studio, video calls and recording. All camera, color and audio controls live on Windows while the phone captures and hardware-encodes video.
 
-[**Download full Portable 5.0.4**](https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.4/H3H-Cam-5.0.4-Portable.zip) · [Quick start](docs/QUICKSTART.en.md) · [Report a problem](https://github.com/H3H-holylord/H3H-Cam/issues)
+[**Download full Portable 5.0.5**](https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.5/H3H-Cam-5.0.5-Portable.zip) · [Quick start](docs/QUICKSTART.en.md) · [Report a problem](https://github.com/H3H-holylord/H3H-Cam/issues)
 
-## New in 5.0.4 (CineAtelier Studio)
+## New in 5.0.5 (CineAtelier Studio)
 
-- **Symmetric UDP (Automatic Windows Firewall Traversal on Public Wi-Fi)**: Android sends RTP video from the same socket (`5001`) that Windows punches from UDP `5000` (`START_STREAM`/`HEARTBEAT`/`H3HCAM_PUNCH`), fixing "black screen with live face tracking" on Public Wi-Fi networks without manual firewall rules.
-- **Huawei Kirin / MediaTek 30 FPS Fix (`VBR` Default + Silent-Encoder Fallback + Accurate FPS Filtering)**: enabled `BITRATE_MODE_VBR` across all framerates (fixes `0.0 fps` CBR encoder stalls at 30 FPS on Huawei Pura 80 Pro); added a 3.5s stall watchdog switching silent encoders to safe `Tuning.MINIMAL` (disabling EIS and preferring variable AE FPS ranges); filtered camera FPS strictly by actual upper bounds of `CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES` (removes phantom `24/25/50 fps`).
-- **Enhanced Wi-Fi Diagnostics & APK Auto-Discovery**: `session.log` records phone codec, encoder FPS and sent packets, clearly distinguishing Windows Firewall UDP 5000 drops from a silent phone encoder; fixed automatic latest `.apk` discovery in `Install-on-phone.cmd` and QR Wi-Fi APK sharing.
+- **Built-in OTA Updates (Windows + Android, SHA256-Verified)**: background update check against GitHub Releases, one-click Windows self-updater, one-click phone APK update via ADB from Windows, and direct in-app Android OTA installer via `FileProvider`. All downloads are verified against `SHA256SUMS.txt`.
+- **One-Click Anonymized Camera2 / CamX / CHI Profile Sharing**: Windows client offers both a 2-second quick profile (with `dumpsys media.camera`) and a safe stock-camera 4K60/60 FPS ADB capture mode (filtered CamX/CHI tags only, no private logs or app lists); Android app includes a standalone Wi-Fi button.
+- **Camera2 High-Speed Fixes (credit: `ddv88`)**: fixed `capture()` crash/skip for one-shot autofocus and tap-to-focus in `CameraConstrainedHighSpeedCaptureSession`, explicit `SENSOR_FRAME_DURATION` for high-speed capture, and safer `onConfigureFailed` fallback.
+- **Symmetric UDP + Huawei Kirin 30 FPS Fix (`VBR`) + Accurate FPS Filtering**: automatic Windows Firewall traversal on Public Wi-Fi, `BITRATE_MODE_VBR` across all framerates, silent-encoder `Tuning.MINIMAL` fallback, and strict FPS range filtering.
 - **Ultra Low-Latency Windows Decoder (`pipe:0` + `AUD` + `slice`)**: direct RTP → Annex-B depacketizer with Access Unit Delimiter (`AUD`), removing localhost UDP/SDP probing, frame-thread buffering and GPU→CPU readback — cuts average decode latency to **~20 ms** and increases 1080p60 throughput by 4×.
 - **Universal Camera1 & Camera2 API Selector + 60 FPS Fix**: choose `Auto`, `Camera2 API` or `Original Camera1 API` on Android and Windows; universal 60 FPS pipeline (clean `SessionConfiguration.sessionParameters`, `KEY_OPERATING_RATE`, `VBR` encoding, Qualcomm `video-hsr`, automatic EIS & idle Face Detection off at 60 FPS while keeping optical OIS).
 
@@ -26,14 +27,14 @@
 ## Start here
 
 1. Extract the **entire** Portable ZIP to a folder and run `H3HCam Receiver.exe` (keep `tools` and `models` next to the EXE).
-2. Install `H3H-Cam-5.0.4.apk` on your phone and grant **Camera** and **Microphone** permissions (via `Install-on-phone.cmd` over USB or via the built-in Wi-Fi APK QR link).
+2. Install `H3H-Cam-5.0.5.apk` on your phone and grant **Camera** and **Microphone** permissions (via `Install-on-phone.cmd` over USB or via the built-in Wi-Fi APK QR link).
 3. **USB**: select **USB · via ADB → FIND → START**.
    **Wi-Fi (no cable)**: open `H3H Cam 5.0` on the phone on the same LAN, select **Wi-Fi · RTP → FIND → START** (or use **QR Wi-Fi**).
 4. Enable **Virtual camera** for OBS, Zoom or Discord, and toggle **🎙️ MIC** to route phone microphone audio.
 
 ## Downloads
 
-[Full Portable 5.0.4](https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.4/H3H-Cam-5.0.4-Portable.zip) · [Android APK 5.0.4](https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.4/H3H-Cam-5.0.4.apk) · [SHA256SUMS.txt](https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.4/SHA256SUMS.txt)
+[Full Portable 5.0.5](https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.5/H3H-Cam-5.0.5-Portable.zip) · [Android APK 5.0.5](https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.5/H3H-Cam-5.0.5.apk) · [SHA256SUMS.txt](https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.5/SHA256SUMS.txt)
 
 **GPL-3.0.** Third-party components retain their own licenses: [THIRD_PARTY.md](THIRD_PARTY.md).
 

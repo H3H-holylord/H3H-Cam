@@ -32,6 +32,9 @@ open class MainActivity : androidx.activity.ComponentActivity() {
     private lateinit var status: TextView
     private lateinit var permission: TextView
     private lateinit var micPermission: TextView
+    private var otaButton: Button? = null
+    private var pendingInstallApk: java.io.File? = null
+    private var otaBusy = false
     private var launchPending = false
     private var commandPending = false
     private var accessoryPending = false
@@ -73,12 +76,12 @@ open class MainActivity : androidx.activity.ComponentActivity() {
             root.addView(this)
         }
 
-    private fun addButton(text: String, action: () -> Unit) {
-        root.addView(Button(this).apply {
+    private fun addButton(text: String, action: () -> Unit): Button =
+        Button(this).apply {
             this.text = text
             setOnClickListener { action() }
-        }, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(8) })
-    }
+            root.addView(this, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(8) })
+        }
 
     private fun buildUi() {
         root = LinearLayout(this).apply {
@@ -182,7 +185,12 @@ open class MainActivity : androidx.activity.ComponentActivity() {
         }
         addButton(getString(R.string.find_computer)) { discoverWifiPc() }
         addButton(getString(R.string.black_screen)) { showBlackScreen() }
+        otaButton = addButton(getString(R.string.ota_check)) { checkForUpdates(silent = false) }
+        addButton(getString(R.string.diag_send_btn)) { confirmAndSendDiagnostics() }
         addText(getString(R.string.transport_hint))
+        if (this !is ControlActivity) {
+            ui.postDelayed({ checkForUpdates(silent = true) }, 2000)
+        }
     }
 
     private fun openPairing(value: String) {
@@ -386,6 +394,11 @@ open class MainActivity : androidx.activity.ComponentActivity() {
             }
         }
         phoneBeacon?.start()
+        val pendingApk = pendingInstallApk
+        if (pendingApk != null && pendingApk.exists() && (Build.VERSION.SDK_INT < 26 || packageManager.canRequestPackageInstalls())) {
+            pendingInstallApk = null
+            startActivity(OtaUpdater.buildInstallIntent(this, pendingApk))
+        }
         ui.post { startIfReady() }
         ui.post(refresh)
     }
@@ -439,6 +452,147 @@ open class MainActivity : androidx.activity.ComponentActivity() {
             pairingTarget = null
             Toast.makeText(this, getString(R.string.camera_permission_error), Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun checkForUpdates(silent: Boolean) {
+        if (otaBusy) return
+        otaBusy = true
+        val current = OtaUpdater.currentAppVersion(this)
+        if (!silent && ::status.isInitialized) status.text = getString(R.string.ota_checking)
+        Thread {
+            try {
+                val release = OtaUpdater.checkLatest()
+                ui.post {
+                    otaBusy = false
+                    if (isFinishing || isDestroyed) return@post
+                    if (release != null && OtaUpdater.isNewerVersion(current, release.version)) {
+                        otaButton?.text = getString(R.string.ota_available_btn, release.version)
+                        if (!silent) showOtaDialog(current, release)
+                    } else if (!silent) {
+                        status.text = getString(R.string.ota_up_to_date, current)
+                        Toast.makeText(this, getString(R.string.ota_up_to_date, current), Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (e: Exception) {
+                ui.post {
+                    otaBusy = false
+                    if (!silent && !isFinishing && !isDestroyed) {
+                        val msg = getString(R.string.ota_failed, e.message ?: e.javaClass.simpleName)
+                        status.text = msg
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun showOtaDialog(current: String, release: OtaUpdater.ReleaseInfo) {
+        val summary = release.notes.trim().take(700)
+        android.app.AlertDialog.Builder(this)
+            .setTitle(getString(R.string.ota_dialog_title, release.version))
+            .setMessage(getString(R.string.ota_dialog_message, current, release.version, summary))
+            .setPositiveButton(R.string.ota_download_install) { _, _ -> downloadAndInstallOta(release) }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun downloadAndInstallOta(release: OtaUpdater.ReleaseInfo) {
+        if (otaBusy) return
+        otaBusy = true
+        status.text = getString(R.string.ota_downloading, 0)
+        Thread {
+            try {
+                val apkFile = OtaUpdater.downloadAndVerifyApk(this, release) { pct ->
+                    ui.post {
+                        if (!isFinishing && !isDestroyed && ::status.isInitialized) {
+                            status.text = getString(R.string.ota_downloading, pct)
+                        }
+                    }
+                }
+                ui.post {
+                    otaBusy = false
+                    if (isFinishing || isDestroyed) return@post
+                    launchApkInstaller(apkFile, release.version)
+                }
+            } catch (e: Exception) {
+                ui.post {
+                    otaBusy = false
+                    if (!isFinishing && !isDestroyed) {
+                        val msg = getString(R.string.ota_failed, e.message ?: e.javaClass.simpleName)
+                        status.text = msg
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun launchApkInstaller(apkFile: java.io.File, versionLabel: String) {
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            pendingInstallApk = apkFile
+            android.app.AlertDialog.Builder(this)
+                .setTitle(R.string.ota_install_perm_title)
+                .setMessage(getString(R.string.ota_install_perm_msg, versionLabel))
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    startActivity(Intent(
+                        android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        android.net.Uri.parse("package:$packageName")
+                    ))
+                }
+                .setNegativeButton(R.string.cancel) { _, _ -> pendingInstallApk = null }
+                .show()
+            return
+        }
+        pendingInstallApk = null
+        startActivity(OtaUpdater.buildInstallIntent(this, apkFile))
+    }
+
+    private fun confirmAndSendDiagnostics() {
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.diag_confirm_title)
+            .setMessage(R.string.diag_confirm_msg)
+            .setPositiveButton(R.string.diag_send_action) { _, _ -> sendDiagnosticsNow() }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun sendDiagnosticsNow() {
+        status.text = getString(R.string.diag_sending)
+        Thread {
+            try {
+                val result = DiagnosticUploader.upload(this)
+                ui.post {
+                    if (isFinishing || isDestroyed) return@post
+                    val kb = maxOf(1, result.sizeBytes / 1024)
+                    if (result.uploadedToCloud) {
+                        val msg = getString(R.string.diag_sent, kb)
+                        status.text = msg
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    } else {
+                        val msg = getString(R.string.diag_saved_share, kb)
+                        status.text = msg
+                        val uri = androidx.core.content.FileProvider.getUriForFile(
+                            this, "$packageName.ota.provider", result.localFile
+                        )
+                        val share = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/json"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(Intent.EXTRA_SUBJECT, "H3H Cam Camera2/CamX Diagnostics (${Build.MODEL})")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(Intent.createChooser(share, getString(R.string.diag_send_btn)))
+                    }
+                }
+            } catch (e: Exception) {
+                ui.post {
+                    if (!isFinishing && !isDestroyed) {
+                        val msg = getString(R.string.diag_failed, e.message ?: e.javaClass.simpleName)
+                        status.text = msg
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }.start()
     }
 
     private val refresh = object : Runnable {

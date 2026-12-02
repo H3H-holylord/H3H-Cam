@@ -69,13 +69,16 @@ class CameraStreamer(
             val range = activeRange ?: return@post
             try {
                 val req = buildRepeatingRequest(d, c, range, isHighSpeedSession, settings)
-                if (isHighSpeedSession) {
-                    val hs = s as CameraConstrainedHighSpeedCaptureSession
-                    hs.setRepeatingBurst(hs.createHighSpeedRequestList(req.build()), captureCallback, handler)
-                } else {
-                    s.setRepeatingRequest(req.build(), captureCallback, handler)
-                }
+                submitRepeating(s, req.build())
             } catch (_: Exception) {}
+        }
+    }
+
+    private fun submitRepeating(s: CameraCaptureSession, request: CaptureRequest) {
+        if (s is CameraConstrainedHighSpeedCaptureSession) {
+            s.setRepeatingBurst(s.createHighSpeedRequestList(request), captureCallback, handler)
+        } else {
+            s.setRepeatingRequest(request, captureCallback, handler)
         }
     }
 
@@ -303,7 +306,14 @@ class CameraStreamer(
 
             override fun onConfigureFailed(configured: CameraCaptureSession) {
                 if (!stopped) {
-                    if (route.physicalId != null) {
+                    val regularRanges = c.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                        ?.toList().orEmpty()
+                    val fallbackOk = !highSpeed || fpsRange in regularRanges
+                    android.util.Log.w(
+                        "S8Cam",
+                        "Session configure failed: highSpeed=$highSpeed range=$fpsRange physical=${route.physicalId} fallbackOk=$fallbackOk"
+                    )
+                    if (route.physicalId != null && fallbackOk) {
                         try {
                             @Suppress("DEPRECATION")
                             device.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
@@ -311,7 +321,7 @@ class CameraStreamer(
                                     if (stopped) { fallbackSession.close(); return }
                                     session = fallbackSession
                                     try {
-                                        startRepeating(device, fallbackSession, c, fpsRange, highSpeed)
+                                        startRepeating(device, fallbackSession, c, fpsRange, false)
                                     } catch (ex: Exception) {
                                         if (!stopped) onError("Capture request: ${ex.message}")
                                     }
@@ -372,28 +382,23 @@ class CameraStreamer(
     ) {
         activeCharacteristics = c
         activeRange = fpsRange
-        isHighSpeedSession = highSpeed
-        val request = buildRepeatingRequest(device, c, fpsRange, highSpeed, settings)
+        val isHsSession = configured is CameraConstrainedHighSpeedCaptureSession
+        isHighSpeedSession = isHsSession
+        val request = buildRepeatingRequest(device, c, fpsRange, isHsSession, settings)
         val afModes = c.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()
-        val autoOnce = settings.focus == "auto" && afModes.contains(CaptureRequest.CONTROL_AF_MODE_AUTO)
+        // Одиночный capture() для триггера AF не поддерживается в CameraConstrainedHighSpeedCaptureSession.
+        val autoOnce = !isHsSession && settings.focus == "auto" && afModes.contains(CaptureRequest.CONTROL_AF_MODE_AUTO)
         if (autoOnce) {
             request.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
             configured.capture(request.build(), null, handler)
             request.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
         }
-        if (highSpeed) {
-            val highSpeedSession = configured as CameraConstrainedHighSpeedCaptureSession
-            highSpeedSession.setRepeatingBurst(
-                highSpeedSession.createHighSpeedRequestList(request.build()),
-                captureCallback,
-                handler
-            )
-        } else configured.setRepeatingRequest(request.build(), captureCallback, handler)
+        submitRepeating(configured, request.build())
 
         val ev = c.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
         val focusMax = c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
         val step = c.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
-        StreamStats.controls += if (highSpeed) {
+        StreamStats.controls += if (isHsSession) {
             "High-speed Camera2; ручные controls ограничены. "
         } else {
             "Фокус 0–$focusMax D; EV index ${ev?.lower}…${ev?.upper}, шаг $step. "
@@ -446,6 +451,13 @@ class CameraStreamer(
                 set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
             }
             set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+            if (highSpeed && fpsRange.upper > 0) {
+                val frameNs = 1_000_000_000L / fpsRange.upper
+                set(CaptureRequest.SENSOR_FRAME_DURATION, frameNs)
+                get(CaptureRequest.SENSOR_EXPOSURE_TIME)?.let { exp ->
+                    if (exp > frameNs) set(CaptureRequest.SENSOR_EXPOSURE_TIME, frameNs)
+                }
+            }
             val flashAvailable = c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true ||
                 activeCharacteristics?.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true ||
                 try { manager.getCameraCharacteristics(s.cameraKey.split("/")[0]).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true } catch (_: Exception) { false }
@@ -610,12 +622,7 @@ class CameraStreamer(
             val range = activeRange ?: return@post
             try {
                 val req = buildRepeatingRequest(d, c, range, isHighSpeedSession, newSettings)
-                if (isHighSpeedSession) {
-                    val hs = s as CameraConstrainedHighSpeedCaptureSession
-                    hs.setRepeatingBurst(hs.createHighSpeedRequestList(req.build()), captureCallback, handler)
-                } else {
-                    s.setRepeatingRequest(req.build(), captureCallback, handler)
-                }
+                submitRepeating(s, req.build())
             } catch (e: Exception) {
                 android.util.Log.w("S8Cam", "Dynamic controls failed: ${e.message}")
             }
@@ -657,6 +664,14 @@ class CameraStreamer(
             val meteringRect = MeteringRectangle(boxLeft, boxTop, halfBox * 2, halfBox * 2, MeteringRectangle.METERING_WEIGHT_MAX)
 
             try {
+                if (s is CameraConstrainedHighSpeedCaptureSession) {
+                    val hsReq = buildRepeatingRequest(dev, c, range, true, settings)
+                    if (afMaxRegions > 0) hsReq.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(meteringRect))
+                    if (aeMaxRegions > 0) hsReq.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(meteringRect))
+                    submitRepeating(s, hsReq.build())
+                    android.util.Log.i("S8Cam", "High-speed tap metering at $clampedX, $clampedY")
+                    return@post
+                }
                 val triggerReq = buildRepeatingRequest(dev, c, range, isHighSpeedSession, settings)
                 if (afMaxRegions > 0) {
                     triggerReq.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(meteringRect))
@@ -676,7 +691,7 @@ class CameraStreamer(
                 if (aeMaxRegions > 0) {
                     repeatReq.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(meteringRect))
                 }
-                s.setRepeatingRequest(repeatReq.build(), captureCallback, handler)
+                submitRepeating(s, repeatReq.build())
                 android.util.Log.i("S8Cam", "Tap to focus & AE at $clampedX, $clampedY")
             } catch (ex: Exception) {
                 android.util.Log.w("S8Cam", "Tap to focus failed: ${ex.message}")

@@ -1371,6 +1371,46 @@ internal static class Program {
         var audioDevs = PhoneAudioEngine.GetOutputDevices();
         Assert(audioDevs != null && audioDevs.Count >= 1 && audioDevs[0].DeviceId == -1, "PhoneAudioEngine enumerates default waveOut mapper device");
 
+        // 7. OTA Updater (version comparison, SHA256SUMS parsing, trusted URL validation, release JSON) & Diagnostics sanitizer
+        Assert(OtaUpdater.IsNewerVersion("5.0.4", "v5.0.5"), "OtaUpdater detects newer patch version");
+        Assert(OtaUpdater.IsNewerVersion("5.0.4", "5.0.10"), "OtaUpdater compares versions numerically (5.0.10 > 5.0.4)");
+        Assert(!OtaUpdater.IsNewerVersion("5.0.4", "v5.0.4"), "OtaUpdater ignores equal version");
+        Assert(!OtaUpdater.IsNewerVersion("5.0.10", "5.0.4"), "OtaUpdater rejects downgrade");
+        var testSums = "5ba806cad9caac0ce1b5f4e13a9bb38a78677e989623dc402da1f01410447ac1  H3H-Cam-5.0.4-Portable.zip\n" +
+                       "736E18BA2509C5F5E1B7DAC735A88A3284FB718D0F31DA1924574DF29E4D9201 *H3H-Cam-5.0.4.apk\n";
+        Assert(OtaUpdater.ParseSha256Sums(testSums, "H3H-Cam-5.0.4.apk") == "736e18ba2509c5f5e1b7dac735a88a3284fb718d0f31da1924574df29e4d9201",
+            "OtaUpdater parses SHA256SUMS.txt case-insensitively");
+        Assert(OtaUpdater.ParseSha256Sums(testSums, "missing.apk") == null, "OtaUpdater returns null for missing SHA256SUMS entry");
+        Assert(OtaUpdater.IsTrustedDownloadUrl("https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.5/H3H-Cam-5.0.5-Portable.zip"),
+            "OtaUpdater allows official GitHub repository asset URL");
+        Assert(!OtaUpdater.IsTrustedDownloadUrl("https://evil.example.com/H3H-Cam-5.0.5-Portable.zip"),
+            "OtaUpdater rejects untrusted download host");
+        var sampleReleaseJson = """
+            {"tag_name":"v5.0.5","name":"H3H Cam 5.0.5","body":"Fixes","html_url":"https://github.com/H3H-holylord/H3H-Cam/releases/tag/v5.0.5","draft":false,
+             "assets":[
+               {"name":"H3H-Cam-5.0.5-Portable.zip","size":1024,"browser_download_url":"https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.5/H3H-Cam-5.0.5-Portable.zip"},
+               {"name":"H3H-Cam-5.0.5.apk","size":512,"browser_download_url":"https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.5/H3H-Cam-5.0.5.apk"},
+               {"name":"SHA256SUMS.txt","size":128,"browser_download_url":"https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.5/SHA256SUMS.txt"}
+             ]}
+            """;
+        var parsedRelease = OtaUpdater.ParseReleaseJson(sampleReleaseJson);
+        Assert(parsedRelease != null && parsedRelease.Version == "5.0.5" && parsedRelease.PortableName == "H3H-Cam-5.0.5-Portable.zip" &&
+               parsedRelease.ApkName == "H3H-Cam-5.0.5.apk" && parsedRelease.Sha256SumsUrl != null,
+            "OtaUpdater parses GitHub Releases latest JSON");
+        var sanitized = DiagnosticUploader.SanitizeLogLine(@"Connected 192.168.3.4:5000 settings C:\Users\linok\AppData\Local\H3HCam\settings.json");
+        Assert(!sanitized.Contains("192.168.3.4") && !sanitized.Contains("linok") && sanitized.Contains("<ip>") && sanitized.Contains("<user>"),
+            "DiagnosticUploader strips IP addresses and Windows usernames from log lines");
+        var filteredCamLines = DiagnosticUploader.FilterCameraLogLines([
+            "12-02 23:00:01.000 I ActivityManager: unrelated private notification token=xyz",
+            "12-02 23:00:01.050 I CamX: GetMatchingUsecase SelectedMode 3840x2160@60 operationMode=0x8004",
+            "12-02 23:00:01.050 I CamX: GetMatchingUsecase SelectedMode 3840x2160@60 operationMode=0x8004",
+            "12-02 23:00:01.080 I Camera3-Device: configureStreams streams=3 IP 192.168.1.55"
+        ]);
+        Assert(filteredCamLines.Length == 2 && filteredCamLines.All(l => !l.Contains("token=xyz") && !l.Contains("192.168.1.55")),
+            "DiagnosticUploader keeps only deduplicated sanitized CamX/CHI camera lines");
+        var truncatedDump = DiagnosticUploader.ExtractSafeCameraServiceDump(new string('A', 200), maxChars: 50);
+        Assert(truncatedDump.Contains("truncated"), "DiagnosticUploader caps dumpsys media.camera size safely");
+
         File.WriteAllText(Path.Combine(root, "unit.json"), JsonSerializer.Serialize(new {
             devices = devices.Count,
             network = devices.Count(x => x.IsNetwork),

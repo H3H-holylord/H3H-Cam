@@ -59,4 +59,23 @@
     <string name="camera_api_auto">Auto (Camera2)</string>
     <string name="camera_api_camera2">Camera2 API</string>
     <string name="camera_api_camera1">Original Camera API (Camera1 / 60 FPS)</string>
+    <string name="ota_check">⬇ CHECK FOR UPDATES (OTA)</string>
+    <string name="ota_available_btn">⬇ UPDATE TO %1$s</string>
+    <string name="ota_checking">Checking GitHub Releases for updates…</string>
+    <string name="ota_up_to_date">You have the latest version (%1$s).</string>
+    <string name="ota_dialog_title">Update available: %1$s</string>
+    <string name="ota_dialog_message">Current version: %1$s\nLatest version: %2$s\n\n%3$s</string>
+    <string name="ota_download_install">Download &amp; Install</string>
+    <string name="ota_downloading">Downloading update: %1$d%%…</string>
+    <string name="ota_install_perm_title">Allow APK installation</string>
+    <string name="ota_install_perm_msg">Android requires permission to install updates from H3H Cam. Enable it in Settings and return to install %1$s.</string>
+    <string name="ota_failed">Update check failed: %1$s</string>
+    <string name="diag_send_btn">☁ SEND CAMERA PROFILE (DIAGNOSTICS)</string>
+    <string name="diag_confirm_title">Send Camera2 / CamX profile?</string>
+    <string name="diag_confirm_msg">This sends an anonymized JSON profile of your phone cameras (model, SoC, FPS ranges, Camera2/CamX vendor keys, codecs) to the developer to improve 60 FPS / 4K60 support.\n\nNo personal data, serial numbers, IP addresses or photos are included.</string>
+    <string name="diag_send_action">Send</string>
+    <string name="diag_sending">Collecting &amp; sending camera profile…</string>
+    <string name="diag_sent">Camera profile sent (%1$d KB). Thank you!</string>
+    <string name="diag_saved_share">Saved locally (%1$d KB). Choose where to share the JSON file.</string>
+    <string name="diag_failed">Diagnostics error: %1$s</string>
 </resources>

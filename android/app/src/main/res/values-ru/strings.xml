@@ -59,4 +59,23 @@
     <string name="camera_api_auto">Авто (Camera2)</string>
     <string name="camera_api_camera2">Camera2 API</string>
     <string name="camera_api_camera1">Оригинальный API камеры (Camera1 / 60 FPS)</string>
+    <string name="ota_check">⬇ ПРОВЕРИТЬ ОБНОВЛЕНИЯ (OTA)</string>
+    <string name="ota_available_btn">⬇ ОБНОВИТЬ ДО %1$s</string>
+    <string name="ota_checking">Проверка обновлений на GitHub Releases…</string>
+    <string name="ota_up_to_date">Установлена актуальная версия (%1$s).</string>
+    <string name="ota_dialog_title">Доступно обновление: %1$s</string>
+    <string name="ota_dialog_message">Текущая версия: %1$s\nНовая версия: %2$s\n\n%3$s</string>
+    <string name="ota_download_install">Скачать и установить</string>
+    <string name="ota_downloading">Загрузка обновления: %1$d%%…</string>
+    <string name="ota_install_perm_title">Разрешите установку обновлений</string>
+    <string name="ota_install_perm_msg">Android требует одноразовое разрешение на установку APK из H3H Cam. Включите переключатель в открывшихся настройках и вернитесь для установки %1$s.</string>
+    <string name="ota_failed">Ошибка проверки обновлений: %1$s</string>
+    <string name="diag_send_btn">☁ ОТПРАВИТЬ ПРОФИЛЬ КАМЕРЫ (ЛОГ)</string>
+    <string name="diag_confirm_title">Отправить профиль Camera2 / CamX?</string>
+    <string name="diag_confirm_msg">Будет собран и отправлен обезличенный JSON-профиль камер вашего смартфона (модель, SoC, диапазоны FPS, вендорные ключи Camera2/CamX, видеокодеки) для улучшения поддержки 60 FPS / 4K60.\n\nЛичные данные, серийные номера, IP-адреса и фото НЕ передаются.</string>
+    <string name="diag_send_action">Отправить</string>
+    <string name="diag_sending">Сбор и отправка профиля камер…</string>
+    <string name="diag_sent">Профиль камер отправлен (%1$d КБ). Спасибо!</string>
+    <string name="diag_saved_share">Дамп сохранён (%1$d КБ). Выберите приложение для отправки JSON-файла.</string>
+    <string name="diag_failed">Ошибка отправки диагностики: %1$s</string>
 </resources>

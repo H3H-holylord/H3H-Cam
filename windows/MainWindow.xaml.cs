@@ -320,8 +320,11 @@ public partial class MainWindow : Window {
             }
             if (safeMode) {
                 Log(L.Get("s_96cf73b80ba7"));
-            } else if (settings.AutoStart) await Start();
-            else await Scan(showErrors: false,allowUsbSwitch:false);
+            } else {
+                if (settings.AutoStart) await Start();
+                else await Scan(showErrors: false, allowUsbSwitch: false);
+                _ = CheckUpdatesSilentAsync();
+            }
         };
         Log(L.Get("s_b3f65a721581") + Settings.FilePath);
     }
@@ -2640,7 +2643,7 @@ public partial class MainWindow : Window {
             var apkPath = Directory.EnumerateFiles(AppContext.BaseDirectory, "H3H-Cam-*.apk")
                 .OrderByDescending(File.GetLastWriteTimeUtc)
                 .ThenByDescending(p => p, StringComparer.OrdinalIgnoreCase)
-                .FirstOrDefault() ?? Path.Combine(AppContext.BaseDirectory, "H3H-Cam-5.0.4.apk");
+                .FirstOrDefault() ?? Path.Combine(AppContext.BaseDirectory, "H3H-Cam-5.0.5.apk");
             var apkFileName = Path.GetFileName(apkPath);
             int apkPort = 0;
             if (File.Exists(apkPath)) {
@@ -3892,6 +3895,349 @@ public partial class MainWindow : Window {
                 key.DeleteValue("S8Cam Receiver", false);
             }
         } catch { }
+    }
+
+    private OtaReleaseInfo? cachedOtaRelease;
+    private bool otaCheckInProgress;
+
+    private async Task CheckUpdatesSilentAsync() {
+        try {
+            await Task.Delay(2500);
+            if (closing || closed) return;
+            var current = OtaUpdater.CurrentVersion();
+            var latest = await OtaUpdater.CheckLatestAsync();
+            if (latest != null && OtaUpdater.IsNewerVersion(current, latest.Version) && !closing && !closed) {
+                cachedOtaRelease = latest;
+                await Dispatcher.InvokeAsync(() => {
+                    if (CheckUpdatesButton != null) {
+                        CheckUpdatesButton.Content = L.Format("ota_btn_new", latest.Version);
+                        CheckUpdatesButton.Background = TryFindResource("AccentSoftBgBrush") as System.Windows.Media.Brush ?? CheckUpdatesButton.Background;
+                        CheckUpdatesButton.BorderBrush = TryFindResource("AccentPrimaryBrush") as System.Windows.Media.Brush ?? CheckUpdatesButton.BorderBrush;
+                        CheckUpdatesButton.Foreground = TryFindResource("AccentPrimaryBrush") as System.Windows.Media.Brush ?? CheckUpdatesButton.Foreground;
+                        CheckUpdatesButton.FontWeight = FontWeights.Bold;
+                    }
+                });
+                Log($"OTA · {L.Format("ota_available", latest.Version, current)}");
+            }
+        } catch { }
+    }
+
+    private async void CheckUpdates_Click(object sender, RoutedEventArgs e) {
+        if (otaCheckInProgress) return;
+        otaCheckInProgress = true;
+        if (CheckUpdatesButton != null) CheckUpdatesButton.IsEnabled = false;
+        try {
+            var current = OtaUpdater.CurrentVersion();
+            var release = await OtaUpdater.CheckLatestAsync();
+            if (release == null || !OtaUpdater.IsNewerVersion(current, release.Version)) {
+                System.Windows.MessageBox.Show(this, L.Format("ota_up_to_date", current), L.Get("ota_title"),
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            cachedOtaRelease = release;
+            ShowOtaDialog(current, release);
+        } catch (Exception ex) {
+            Log("OTA · " + ex.Message);
+            System.Windows.MessageBox.Show(this, L.Format("ota_error", ex.Message), L.Get("ota_title"),
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        } finally {
+            otaCheckInProgress = false;
+            if (CheckUpdatesButton != null) CheckUpdatesButton.IsEnabled = true;
+        }
+    }
+
+    private void ShowOtaDialog(string currentVersion, OtaReleaseInfo release) {
+        var dlg = new System.Windows.Window {
+            Title = L.Get("ota_title"),
+            Owner = this,
+            Width = 540,
+            Height = 430,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = Background,
+            Foreground = Foreground
+        };
+
+        var root = new System.Windows.Controls.StackPanel { Margin = new Thickness(18) };
+        root.Children.Add(new System.Windows.Controls.TextBlock {
+            Text = L.Format("ota_available", release.Version, currentVersion),
+            FontSize = 15,
+            FontWeight = FontWeights.Bold,
+            Margin = new Thickness(0, 0, 0, 8),
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        var notesBox = new System.Windows.Controls.TextBox {
+            Text = string.IsNullOrWhiteSpace(release.Notes) ? release.Title : release.Notes.Trim(),
+            IsReadOnly = true,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Height = 190,
+            Margin = new Thickness(0, 0, 0, 10),
+            Padding = new Thickness(8),
+            Background = TryFindResource("ConsoleWellBrush") as System.Windows.Media.Brush,
+            Foreground = Foreground
+        };
+        root.Children.Add(notesBox);
+
+        var progressText = new System.Windows.Controls.TextBlock {
+            Text = "",
+            FontSize = 11.5,
+            Margin = new Thickness(0, 0, 0, 4),
+            TextWrapping = TextWrapping.Wrap
+        };
+        var progressBar = new System.Windows.Controls.ProgressBar {
+            Height = 8,
+            Minimum = 0,
+            Maximum = 100,
+            Visibility = Visibility.Collapsed,
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        root.Children.Add(progressText);
+        root.Children.Add(progressBar);
+
+        var buttons = new System.Windows.Controls.WrapPanel { HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
+        var winBtn = new System.Windows.Controls.Button {
+            Content = L.Get("ota_update_win"),
+            Padding = new Thickness(12, 7, 12, 7),
+            Margin = new Thickness(0, 0, 8, 6),
+            IsEnabled = release.PortableUrl != null && release.PortableName != null
+        };
+        var apkBtn = new System.Windows.Controls.Button {
+            Content = L.Get("ota_update_apk"),
+            Padding = new Thickness(12, 7, 12, 7),
+            Margin = new Thickness(0, 0, 8, 6),
+            IsEnabled = release.ApkUrl != null && release.ApkName != null
+        };
+        var webBtn = new System.Windows.Controls.Button {
+            Content = L.Get("ota_open_github"),
+            Padding = new Thickness(12, 7, 12, 7),
+            Margin = new Thickness(0, 0, 0, 6)
+        };
+        buttons.Children.Add(winBtn);
+        buttons.Children.Add(apkBtn);
+        buttons.Children.Add(webBtn);
+        root.Children.Add(buttons);
+        dlg.Content = root;
+
+        winBtn.Click += async (_, _) => {
+            if (release.PortableUrl == null || release.PortableName == null) return;
+            winBtn.IsEnabled = apkBtn.IsEnabled = false;
+            progressBar.Visibility = Visibility.Visible;
+            try {
+                var otaDir = Path.Combine(Settings.DataDir, "ota");
+                var progress = new Progress<int>(pct => {
+                    progressBar.Value = pct;
+                    progressText.Text = L.Format("ota_downloading", release.PortableName, pct);
+                });
+                var zipPath = await OtaUpdater.DownloadAndVerifyAssetAsync(
+                    release.PortableName, release.PortableUrl, release.PortableSize,
+                    release.Sha256SumsUrl, otaDir, progress, CancellationToken.None);
+                progressText.Text = L.Get("ota_verifying");
+                OtaUpdater.LaunchWindowsSelfUpdate(zipPath, AppContext.BaseDirectory);
+                System.Windows.MessageBox.Show(dlg, L.Get("ota_restart_now"), L.Get("ota_title"),
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                dlg.Close();
+                forceExit = true;
+                Close();
+            } catch (Exception ex) {
+                Log("OTA Windows · " + ex.Message);
+                progressText.Text = L.Format("ota_error", ex.Message);
+                winBtn.IsEnabled = release.PortableUrl != null;
+                apkBtn.IsEnabled = release.ApkUrl != null;
+            }
+        };
+
+        apkBtn.Click += async (_, _) => {
+            if (release.ApkUrl == null || release.ApkName == null) return;
+            winBtn.IsEnabled = apkBtn.IsEnabled = false;
+            progressBar.Visibility = Visibility.Visible;
+            try {
+                var otaDir = Path.Combine(Settings.DataDir, "ota");
+                var progress = new Progress<int>(pct => {
+                    progressBar.Value = pct;
+                    progressText.Text = L.Format("ota_downloading", release.ApkName, pct);
+                });
+                var apkPath = await OtaUpdater.DownloadAndVerifyAssetAsync(
+                    release.ApkName, release.ApkUrl, release.ApkSize,
+                    release.Sha256SumsUrl, otaDir, progress, CancellationToken.None);
+                progressText.Text = L.Get("ota_verifying");
+
+                // Копируем свежий APK рядом с EXE, чтобы его видела раздача QR Wi-Fi и .cmd
+                try {
+                    var besideExe = Path.Combine(AppContext.BaseDirectory, release.ApkName);
+                    File.Copy(apkPath, besideExe, overwrite: true);
+                } catch { }
+
+                var installed = false;
+                try {
+                    var adbPath = ToolPaths.Find("adb.exe", settings.AdbPath);
+                    var devs = await AdbController.ListDevicesAsync(adbPath, CancellationToken.None);
+                    var dev = devs.FirstOrDefault(d => d.Authorized);
+                    if (dev != null) {
+                        var psi = new ProcessStartInfo(adbPath) {
+                            UseShellExecute = false,
+                            CreateNoWindow = true,
+                            RedirectStandardOutput = true,
+                            RedirectStandardError = true
+                        };
+                        psi.ArgumentList.Add("-s");
+                        psi.ArgumentList.Add(dev.Serial);
+                        psi.ArgumentList.Add("install");
+                        psi.ArgumentList.Add("-r");
+                        psi.ArgumentList.Add("-g");
+                        psi.ArgumentList.Add(apkPath);
+                        using var p = Process.Start(psi);
+                        if (p != null) {
+                            await p.WaitForExitAsync();
+                            installed = p.ExitCode == 0;
+                        }
+                    }
+                } catch { }
+
+                var msg = installed
+                    ? L.Format("ota_apk_installed", release.ApkName)
+                    : L.Format("ota_apk_saved_only", release.ApkName);
+                progressText.Text = msg;
+                Log("OTA APK · " + msg);
+                System.Windows.MessageBox.Show(dlg, msg, L.Get("ota_title"),
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+            } catch (Exception ex) {
+                Log("OTA APK · " + ex.Message);
+                progressText.Text = L.Format("ota_error", ex.Message);
+            } finally {
+                winBtn.IsEnabled = release.PortableUrl != null;
+                apkBtn.IsEnabled = release.ApkUrl != null;
+            }
+        };
+
+        webBtn.Click += (_, _) => {
+            try { Process.Start(new ProcessStartInfo(release.HtmlUrl) { UseShellExecute = true }); } catch { }
+        };
+
+        dlg.ShowDialog();
+    }
+
+    private void UploadDiagnostics_Click(object sender, RoutedEventArgs e) {
+        var dlg = new System.Windows.Window {
+            Title = L.Get("diag_upload_title"),
+            Owner = this,
+            Width = 530,
+            SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = Background,
+            Foreground = Foreground
+        };
+
+        var root = new System.Windows.Controls.StackPanel { Margin = new Thickness(18) };
+        var infoText = new System.Windows.Controls.TextBlock {
+            Text = L.Get("diag_upload_confirm"),
+            FontSize = 12.5,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 14)
+        };
+        root.Children.Add(infoText);
+
+        var statusText = new System.Windows.Controls.TextBlock {
+            Text = "",
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 10),
+            Foreground = TryFindResource("AccentPrimaryBrush") as System.Windows.Media.Brush ?? Foreground
+        };
+        root.Children.Add(statusText);
+
+        var buttons = new System.Windows.Controls.WrapPanel { HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
+        var quickBtn = new System.Windows.Controls.Button {
+            Content = L.Get("diag_mode_quick"),
+            Padding = new Thickness(12, 7, 12, 7),
+            Margin = new Thickness(0, 0, 8, 6)
+        };
+        var stockBtn = new System.Windows.Controls.Button {
+            Content = L.Get("diag_mode_stock"),
+            Padding = new Thickness(12, 7, 12, 7),
+            Margin = new Thickness(0, 0, 8, 6)
+        };
+        var doneStockBtn = new System.Windows.Controls.Button {
+            Content = L.Get("diag_stock_done_btn"),
+            Padding = new Thickness(12, 7, 12, 7),
+            Margin = new Thickness(0, 0, 8, 6),
+            Visibility = Visibility.Collapsed
+        };
+        buttons.Children.Add(quickBtn);
+        buttons.Children.Add(stockBtn);
+        buttons.Children.Add(doneStockBtn);
+        root.Children.Add(buttons);
+        dlg.Content = root;
+
+        void FinishResult(DiagnosticUploadResult result) {
+            var kb = Math.Max(1, result.SizeBytes / 1024);
+            if (result.UploadedToCloud) {
+                var msg = L.Format("diag_upload_done", result.DeviceModel, kb);
+                Log("Diagnostics · " + msg);
+                System.Windows.MessageBox.Show(dlg, msg, L.Get("diag_upload_title"),
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                dlg.Close();
+            } else {
+                Log($"Diagnostics · saved locally: {result.LocalPath}");
+                var open = System.Windows.MessageBox.Show(
+                    dlg,
+                    L.Format("diag_upload_local", result.DeviceModel, kb, result.LocalPath),
+                    L.Get("diag_upload_title"),
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Information);
+                if (open == MessageBoxResult.Yes) {
+                    try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{result.LocalPath}\"") { UseShellExecute = true }); } catch { }
+                }
+                dlg.Close();
+            }
+        }
+
+        quickBtn.Click += async (_, _) => {
+            quickBtn.IsEnabled = stockBtn.IsEnabled = false;
+            statusText.Text = L.Get("diag_collecting");
+            try {
+                var current = Read();
+                var result = await DiagnosticUploader.CollectAndUploadAsync(
+                    current, current.AdbPath, LogBox?.Text ?? "", ct: CancellationToken.None);
+                FinishResult(result);
+            } catch (Exception ex) {
+                Log("Diagnostics · " + ex.Message);
+                statusText.Text = L.Format("diag_upload_error", ex.Message);
+                quickBtn.IsEnabled = stockBtn.IsEnabled = true;
+            }
+        };
+
+        TaskCompletionSource? stockDoneTcs = null;
+        doneStockBtn.Click += (_, _) => {
+            doneStockBtn.IsEnabled = false;
+            statusText.Text = L.Get("diag_collecting");
+            stockDoneTcs?.TrySetResult();
+        };
+
+        stockBtn.Click += async (_, _) => {
+            quickBtn.IsEnabled = stockBtn.IsEnabled = false;
+            stockDoneTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            infoText.Text = L.Get("diag_stock_step");
+            doneStockBtn.Visibility = Visibility.Visible;
+            doneStockBtn.IsEnabled = true;
+            statusText.Text = "ADB logcat (CamX/CHI filter)…";
+            try {
+                var current = Read();
+                var result = await DiagnosticUploader.CaptureStockCameraSessionAndUploadAsync(
+                    current, current.AdbPath, () => stockDoneTcs.Task, ct: CancellationToken.None);
+                FinishResult(result);
+            } catch (Exception ex) {
+                Log("Diagnostics (stock 4K60) · " + ex.Message);
+                statusText.Text = L.Format("diag_upload_error", ex.Message);
+                doneStockBtn.Visibility = Visibility.Collapsed;
+                quickBtn.IsEnabled = stockBtn.IsEnabled = true;
+            }
+        };
+
+        dlg.Closed += (_, _) => stockDoneTcs?.TrySetCanceled();
+        dlg.ShowDialog();
     }
 
     private async void OnClosing(object? sender, CancelEventArgs e) {
