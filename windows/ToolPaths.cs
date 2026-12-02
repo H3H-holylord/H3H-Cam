@@ -24,5 +24,10 @@ public static class ToolPaths {
         }
         throw new FileNotFoundException(L.Format("s_3fb61caf86e3", name));
     }
+
+    public static string? TryFind(string name, string configured = "") {
+        try { return Find(name, configured); }
+        catch (FileNotFoundException) { return null; }
+    }
 }
 

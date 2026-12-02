@@ -1393,10 +1393,118 @@ internal static class Program {
                {"name":"SHA256SUMS.txt","size":128,"browser_download_url":"https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.5/SHA256SUMS.txt"}
              ]}
             """;
+        Assert(OtaUpdater.FormatBytes(1769080) == "1.7 MB" && OtaUpdater.FormatBytes(85698288) == "81.7 MB" && OtaUpdater.FormatBytes(239104) == "233.5 KB",
+            "OtaUpdater.FormatBytes formats KB and MB accurately");
         var parsedRelease = OtaUpdater.ParseReleaseJson(sampleReleaseJson);
         Assert(parsedRelease != null && parsedRelease.Version == "5.0.5" && parsedRelease.PortableName == "H3H-Cam-5.0.5-Portable.zip" &&
                parsedRelease.ApkName == "H3H-Cam-5.0.5.apk" && parsedRelease.Sha256SumsUrl != null,
             "OtaUpdater parses GitHub Releases latest JSON");
+
+        // 7b. Модульный update-manifest.json и дифференциальный планировщик OTA
+        var modularOnlyReleaseJson = """
+            {"tag_name":"v5.0.6","name":"H3H Cam 5.0.6","body":"Delta release","html_url":"https://github.com/H3H-holylord/H3H-Cam/releases/tag/v5.0.6","draft":false,
+             "assets":[
+               {"name":"update-manifest.json","size":2048,"browser_download_url":"https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.6/update-manifest.json"},
+               {"name":"H3H-Cam-5.0.6-Core.zip","size":1200000,"browser_download_url":"https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.6/H3H-Cam-5.0.6-Core.zip"}
+             ]}
+            """;
+        var parsedModularRelease = OtaUpdater.ParseReleaseJson(modularOnlyReleaseJson);
+        Assert(parsedModularRelease != null && parsedModularRelease.ManifestUrl != null && parsedModularRelease.PortableUrl == null,
+            "OtaUpdater accepts modular release with update-manifest.json even without Portable.zip");
+
+        var otaTestDir = Path.Combine(root, "ota-modular-test");
+        if (Directory.Exists(otaTestDir)) Directory.Delete(otaTestDir, recursive: true);
+        Directory.CreateDirectory(Path.Combine(otaTestDir, "tools"));
+        var coreFilePath = Path.Combine(otaTestDir, "H3HCam Receiver.dll");
+        var rtFilePath = Path.Combine(otaTestDir, "coreclr.dll");
+        var ffFilePath = Path.Combine(otaTestDir, "tools", "ffmpeg.exe");
+        var ffplayFilePath = Path.Combine(otaTestDir, "tools", "ffplay.exe");
+        File.WriteAllText(coreFilePath, "core-v505");
+        File.WriteAllText(rtFilePath, "runtime-v1");
+        File.WriteAllText(ffFilePath, "ffmpeg-v1");
+        var coreHash = OtaUpdater.ComputeFileSha256(coreFilePath);
+        var rtHash = OtaUpdater.ComputeFileSha256(rtFilePath);
+        var ffHash = OtaUpdater.ComputeFileSha256(ffFilePath);
+        var fakeNewCoreHash = new string('a', 64);
+        var fakeFfplayHash = new string('b', 64);
+
+        string BuildTestManifest(string expectedCoreSha) => $$"""
+            {
+              "schemaVersion": 1,
+              "version": "5.0.6",
+              "tag": "v5.0.6",
+              "depsTag": "deps-v1",
+              "modules": [
+                {
+                  "id": "core", "nameRu": "Core", "nameEn": "Core", "required": true, "defaultSelected": true,
+                  "version": "5.0.6", "fileName": "H3H-Cam-5.0.6-Core.zip",
+                  "url": "https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.6/H3H-Cam-5.0.6-Core.zip",
+                  "size": 1200000, "sha256": "{{new string('1', 64)}}",
+                  "verifyFiles": [{ "path": "H3HCam Receiver.dll", "sha256": "{{expectedCoreSha}}" }]
+                },
+                {
+                  "id": "runtime", "nameRu": "Runtime", "nameEn": "Runtime", "required": true, "defaultSelected": true,
+                  "version": "deps-v1", "fileName": "deps-runtime-win-x64.zip",
+                  "url": "https://github.com/H3H-holylord/H3H-Cam/releases/download/deps-v1/deps-runtime-win-x64.zip",
+                  "size": 65000000, "sha256": "{{new string('2', 64)}}",
+                  "verifyFiles": [{ "path": "coreclr.dll", "sha256": "{{rtHash}}" }]
+                },
+                {
+                  "id": "ffmpeg", "nameRu": "FFmpeg", "nameEn": "FFmpeg", "required": true, "defaultSelected": true,
+                  "version": "deps-v1", "fileName": "deps-ffmpeg.zip",
+                  "url": "https://github.com/H3H-holylord/H3H-Cam/releases/download/deps-v1/deps-ffmpeg.zip",
+                  "size": 70000000, "sha256": "{{new string('3', 64)}}",
+                  "verifyFiles": [{ "path": "tools/ffmpeg.exe", "sha256": "{{ffHash}}" }]
+                },
+                {
+                  "id": "ffplay", "nameRu": "FFplay", "nameEn": "FFplay", "required": false, "defaultSelected": false,
+                  "version": "deps-v1", "fileName": "deps-ffplay.zip",
+                  "url": "https://github.com/H3H-holylord/H3H-Cam/releases/download/deps-v1/deps-ffplay.zip",
+                  "size": 70000000, "sha256": "{{new string('4', 64)}}",
+                  "verifyFiles": [{ "path": "tools/ffplay.exe", "sha256": "{{fakeFfplayHash}}" }]
+                },
+                {
+                  "id": "evil", "nameRu": "Evil", "nameEn": "Evil", "required": true, "defaultSelected": true,
+                  "version": "1", "fileName": "evil.zip",
+                  "url": "https://evil.example.com/evil.zip",
+                  "size": 100, "sha256": "{{new string('9', 64)}}",
+                  "verifyFiles": []
+                }
+              ]
+            }
+            """;
+
+        var manifestUpToDate = OtaUpdater.ParseManifestJson(BuildTestManifest(coreHash));
+        Assert(manifestUpToDate != null && manifestUpToDate.Modules.Count == 4 && manifestUpToDate.Modules.All(m => m.Id != "evil"),
+            "OtaUpdater.ParseManifestJson parses valid modules and drops untrusted URLs");
+
+        // Сценарий 1: всё актуально — 0 байт к загрузке, опциональный ffplay не навязывается
+        var planSame = OtaUpdater.PlanModularUpdate(manifestUpToDate!, otaTestDir);
+        Assert(planSame.ModulesToDownload.Count == 0 && planSame.DownloadBytes == 0 && planSame.UpToDateModules.Count == 3,
+            "PlanModularUpdate downloads 0 bytes when all installed modules match SHA256");
+
+        // Сценарий 2: обновился только Core — скачивается ТОЛЬКО core (~1.2 MB), runtime и ffmpeg пропускаются
+        var manifestCoreUpdate = OtaUpdater.ParseManifestJson(BuildTestManifest(fakeNewCoreHash));
+        var planDelta = OtaUpdater.PlanModularUpdate(manifestCoreUpdate!, otaTestDir);
+        Assert(planDelta.ModulesToDownload.Count == 1 && planDelta.ModulesToDownload[0].Id == "core" &&
+               planDelta.DownloadBytes == 1200000 && planDelta.UpToDateModules.Count == 2,
+            "PlanModularUpdate downloads only core (~1.2 MB) when runtime and ffmpeg are unchanged");
+
+        // Сценарий 3: удалён ffmpeg.exe + установлен устаревший опциональный ffplay — чинятся оба
+        File.Delete(ffFilePath);
+        File.WriteAllText(ffplayFilePath, "old-ffplay");
+        var planRepair = OtaUpdater.PlanModularUpdate(manifestUpToDate!, otaTestDir);
+        var repairIds = planRepair.ModulesToDownload.Select(m => m.Id).OrderBy(x => x).ToArray();
+        Assert(repairIds.SequenceEqual(["ffmpeg", "ffplay"]),
+            "PlanModularUpdate repairs missing required module and updates present optional module");
+
+        // Сценарий 4: чистая папка — скачиваются все обязательные (core, runtime, ffmpeg), без ffplay
+        var emptyOtaDir = Path.Combine(root, "ota-empty-test");
+        if (Directory.Exists(emptyOtaDir)) Directory.Delete(emptyOtaDir, recursive: true);
+        var planClean = OtaUpdater.PlanModularUpdate(manifestUpToDate!, emptyOtaDir);
+        var cleanIds = planClean.ModulesToDownload.Select(m => m.Id).OrderBy(x => x).ToArray();
+        Assert(cleanIds.SequenceEqual(["core", "ffmpeg", "runtime"]),
+            "PlanModularUpdate plans only required modules for empty directory");
         var sanitized = DiagnosticUploader.SanitizeLogLine(@"Connected 192.168.3.4:5000 settings C:\Users\linok\AppData\Local\H3HCam\settings.json");
         Assert(!sanitized.Contains("192.168.3.4") && !sanitized.Contains("linok") && sanitized.Contains("<ip>") && sanitized.Contains("<user>"),
             "DiagnosticUploader strips IP addresses and Windows usernames from log lines");

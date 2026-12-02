@@ -523,7 +523,8 @@ public sealed class ReceiverEngine(Settings initialSettings, Action<string> log)
                 catch (FileNotFoundException) { log(L.Get("s_39f3458b20c1")); }
             }
             settings.FfmpegPath = ToolPaths.Find("ffmpeg.exe", settings.FfmpegPath);
-            if (settings.Preview) settings.FfplayPath = ToolPaths.Find("ffplay.exe", settings.FfplayPath);
+            // ffplay.exe опционален: встроенное превью работает через ffmpeg, а ffplay нужен только для отдельного окна.
+            if (settings.Preview) settings.FfplayPath = ToolPaths.TryFind("ffplay.exe", settings.FfplayPath) ?? "";
             // ADB resolves the actual phone endpoint and local route into this runtime snapshot.
             adb.UpdateSettings(settings);
 

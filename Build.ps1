@@ -1,5 +1,5 @@
 ﻿param(
-    [ValidateSet('All','Android','Windows','Test','Portable')][string]$Target = 'All',
+    [ValidateSet('All','Android','Windows','Test','Portable','Modular')][string]$Target = 'All',
     [string]$DotNet = '',
     [string]$JavaHome = ''
 )
@@ -137,5 +137,8 @@ if ($Target -in @('All','Windows')) {
 }
 if ($Target -eq 'Portable') {
     & (Join-Path $s8Root 'Create-Portable-Package.ps1') -DistDir $s8Dist
+}
+if ($Target -eq 'Modular') {
+    & (Join-Path $s8Root 'Create-Modular-Release.ps1') -DistDir $s8Dist -DotNet $DotNet
 }
 Write-Output "Ready: $s8Dist"

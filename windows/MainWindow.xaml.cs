@@ -2891,9 +2891,9 @@ public partial class MainWindow : Window {
                 var sysInfo = $"OS: {Environment.OSVersion}\n" +
                               $"64-bit OS: {Environment.Is64BitOperatingSystem}\n" +
                               $"App Version: {DiagnosticsReport.AppVersion}\n" +
-                              $"ADB: {ToolPaths.Find("adb.exe", settings.AdbPath)}\n" +
-                              $"FFmpeg: {ToolPaths.Find("ffmpeg.exe", settings.FfmpegPath)}\n" +
-                              $"FFplay: {ToolPaths.Find("ffplay.exe", settings.FfplayPath)}\n" +
+                              $"ADB: {ToolPaths.TryFind("adb.exe", settings.AdbPath) ?? "not installed"}\n" +
+                              $"FFmpeg: {ToolPaths.TryFind("ffmpeg.exe", settings.FfmpegPath) ?? "not installed"}\n" +
+                              $"FFplay: {ToolPaths.TryFind("ffplay.exe", settings.FfplayPath) ?? "not installed"}\n" +
                               $"Virtual Camera: {VirtualCameraDriver.GetStatus().Message}\n";
                 AddZipText(zip, "system.txt", sysInfo);
                 if (capabilities != null) {
@@ -3950,13 +3950,16 @@ public partial class MainWindow : Window {
         var dlg = new System.Windows.Window {
             Title = L.Get("ota_title"),
             Owner = this,
-            Width = 540,
-            Height = 430,
+            Width = 560,
+            Height = 460,
             ResizeMode = ResizeMode.NoResize,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Background = Background,
             Foreground = Foreground
         };
+
+        OtaUpdatePlan? modularPlan = null;
+        OtaManifest? loadedManifest = null;
 
         var root = new System.Windows.Controls.StackPanel { Margin = new Thickness(18) };
         root.Children.Add(new System.Windows.Controls.TextBlock {
@@ -3972,13 +3975,22 @@ public partial class MainWindow : Window {
             IsReadOnly = true,
             TextWrapping = TextWrapping.Wrap,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Height = 190,
-            Margin = new Thickness(0, 0, 0, 10),
+            Height = 185,
+            Margin = new Thickness(0, 0, 0, 8),
             Padding = new Thickness(8),
             Background = TryFindResource("ConsoleWellBrush") as System.Windows.Media.Brush,
             Foreground = Foreground
         };
         root.Children.Add(notesBox);
+
+        var deltaInfoText = new System.Windows.Controls.TextBlock {
+            Text = release.ManifestUrl != null ? L.Get("ota_delta_checking") : "",
+            FontSize = 11.5,
+            Foreground = TryFindResource("AccentPrimaryBrush") as System.Windows.Media.Brush ?? Foreground,
+            Margin = new Thickness(0, 0, 0, 6),
+            TextWrapping = TextWrapping.Wrap
+        };
+        root.Children.Add(deltaInfoText);
 
         var progressText = new System.Windows.Controls.TextBlock {
             Text = "",
@@ -3996,12 +4008,15 @@ public partial class MainWindow : Window {
         root.Children.Add(progressText);
         root.Children.Add(progressBar);
 
+        var hasWinUpdate = release.ManifestUrl != null || (release.PortableUrl != null && release.PortableName != null);
         var buttons = new System.Windows.Controls.WrapPanel { HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
         var winBtn = new System.Windows.Controls.Button {
-            Content = L.Get("ota_update_win"),
+            Content = release.PortableSize > 0 && release.ManifestUrl == null
+                ? L.Format("ota_update_win_size", OtaUpdater.FormatBytes(release.PortableSize))
+                : L.Get("ota_update_win"),
             Padding = new Thickness(12, 7, 12, 7),
             Margin = new Thickness(0, 0, 8, 6),
-            IsEnabled = release.PortableUrl != null && release.PortableName != null
+            IsEnabled = hasWinUpdate
         };
         var apkBtn = new System.Windows.Controls.Button {
             Content = L.Get("ota_update_apk"),
@@ -4020,12 +4035,82 @@ public partial class MainWindow : Window {
         root.Children.Add(buttons);
         dlg.Content = root;
 
+        // В фоне загружаем update-manifest.json и считаем минимальную дельту модулей по SHA256
+        if (release.ManifestUrl != null) {
+            dlg.Loaded += async (_, _) => {
+                try {
+                    loadedManifest = await OtaUpdater.FetchManifestAsync(release.ManifestUrl, CancellationToken.None);
+                    if (loadedManifest != null) {
+                        modularPlan = await Task.Run(() => OtaUpdater.PlanModularUpdate(loadedManifest, AppContext.BaseDirectory, includeApk: false));
+                        deltaInfoText.Text = L.Format(
+                            "ota_delta_summary",
+                            OtaUpdater.FormatBytes(modularPlan.DownloadBytes),
+                            OtaUpdater.FormatBytes(modularPlan.TotalBytes),
+                            modularPlan.UpToDateModules.Count);
+                        if (modularPlan.ModulesToDownload.Count > 0) {
+                            winBtn.Content = L.Format("ota_update_win_size", OtaUpdater.FormatBytes(modularPlan.DownloadBytes));
+                        }
+                    } else {
+                        deltaInfoText.Text = "";
+                    }
+                } catch {
+                    deltaInfoText.Text = "";
+                }
+            };
+        }
+
         winBtn.Click += async (_, _) => {
-            if (release.PortableUrl == null || release.PortableName == null) return;
+            if (!hasWinUpdate) return;
             winBtn.IsEnabled = apkBtn.IsEnabled = false;
             progressBar.Visibility = Visibility.Visible;
             try {
                 var otaDir = Path.Combine(Settings.DataDir, "ota");
+                // Приоритетный путь: умное дифференциальное обновление по update-manifest.json
+                if (release.ManifestUrl != null) {
+                    if (loadedManifest == null) {
+                        loadedManifest = await OtaUpdater.FetchManifestAsync(release.ManifestUrl, CancellationToken.None);
+                    }
+                    if (loadedManifest != null) {
+                        modularPlan ??= await Task.Run(() => OtaUpdater.PlanModularUpdate(loadedManifest, AppContext.BaseDirectory, includeApk: false));
+                        if (modularPlan.ModulesToDownload.Count == 0) {
+                            System.Windows.MessageBox.Show(dlg, L.Format("ota_up_to_date", release.Version), L.Get("ota_title"),
+                                MessageBoxButton.OK, MessageBoxImage.Information);
+                            winBtn.IsEnabled = hasWinUpdate;
+                            apkBtn.IsEnabled = release.ApkUrl != null;
+                            progressBar.Visibility = Visibility.Collapsed;
+                            return;
+                        }
+
+                        var downloaded = new List<(OtaModuleInfo Module, string LocalFilePath)>();
+                        long totalBytes = Math.Max(1L, modularPlan.DownloadBytes);
+                        long doneBytes = 0;
+                        foreach (var mod in modularPlan.ModulesToDownload) {
+                            var modSize = Math.Max(1L, mod.Size);
+                            var modProgress = new Progress<long>(read => {
+                                var pct = (int)Math.Clamp((doneBytes + Math.Min(read, modSize)) * 100L / totalBytes, 0, 100);
+                                progressBar.Value = pct;
+                                progressText.Text = L.Format("ota_downloading", mod.FileName, pct);
+                            });
+                            var localFile = await OtaUpdater.DownloadVerifiedModuleAsync(mod, otaDir, modProgress, CancellationToken.None);
+                            downloaded.Add((mod, localFile));
+                            doneBytes += modSize;
+                        }
+
+                        progressBar.Value = 100;
+                        progressText.Text = L.Get("ota_verifying");
+                        OtaUpdater.LaunchModularSelfUpdate(modularPlan, downloaded, AppContext.BaseDirectory);
+                        System.Windows.MessageBox.Show(dlg, L.Get("ota_restart_now"), L.Get("ota_title"),
+                            MessageBoxButton.OK, MessageBoxImage.Information);
+                        dlg.Close();
+                        forceExit = true;
+                        Close();
+                        return;
+                    }
+                }
+
+                // Фоллбэк для старых релизов без update-manifest.json: полный Portable.zip
+                if (release.PortableUrl == null || release.PortableName == null)
+                    throw new InvalidOperationException("No compatible Windows update package found in release.");
                 var progress = new Progress<int>(pct => {
                     progressBar.Value = pct;
                     progressText.Text = L.Format("ota_downloading", release.PortableName, pct);
@@ -4043,7 +4128,7 @@ public partial class MainWindow : Window {
             } catch (Exception ex) {
                 Log("OTA Windows · " + ex.Message);
                 progressText.Text = L.Format("ota_error", ex.Message);
-                winBtn.IsEnabled = release.PortableUrl != null;
+                winBtn.IsEnabled = hasWinUpdate;
                 apkBtn.IsEnabled = release.ApkUrl != null;
             }
         };
@@ -4065,6 +4150,9 @@ public partial class MainWindow : Window {
 
                 // Копируем свежий APK рядом с EXE, чтобы его видела раздача QR Wi-Fi и .cmd
                 try {
+                    foreach (var oldApk in Directory.EnumerateFiles(AppContext.BaseDirectory, "H3H-Cam-*.apk")) {
+                        try { File.Delete(oldApk); } catch { }
+                    }
                     var besideExe = Path.Combine(AppContext.BaseDirectory, release.ApkName);
                     File.Copy(apkPath, besideExe, overwrite: true);
                 } catch { }
@@ -4106,7 +4194,7 @@ public partial class MainWindow : Window {
                 Log("OTA APK · " + ex.Message);
                 progressText.Text = L.Format("ota_error", ex.Message);
             } finally {
-                winBtn.IsEnabled = release.PortableUrl != null;
+                winBtn.IsEnabled = hasWinUpdate;
                 apkBtn.IsEnabled = release.ApkUrl != null;
             }
         };

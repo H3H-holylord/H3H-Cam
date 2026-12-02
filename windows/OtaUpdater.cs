@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
@@ -22,15 +23,53 @@ public sealed record OtaReleaseInfo(
     string? ApkName,
     string? ApkUrl,
     long ApkSize,
-    string? Sha256SumsUrl
+    string? Sha256SumsUrl,
+    string? ManifestUrl = null
+);
+
+public sealed record OtaVerifyFile(string Path, string Sha256);
+
+public sealed record OtaModuleInfo(
+    string Id,
+    string NameRu,
+    string NameEn,
+    bool Required,
+    bool DefaultSelected,
+    bool IsRawFile,
+    string TargetPath,
+    string CleanupPattern,
+    string Version,
+    string FileName,
+    string Url,
+    long Size,
+    string Sha256,
+    IReadOnlyList<OtaVerifyFile> VerifyFiles
+);
+
+public sealed record OtaManifest(
+    int SchemaVersion,
+    string Version,
+    string Tag,
+    string DepsTag,
+    IReadOnlyList<OtaModuleInfo> Modules
+);
+
+public sealed record OtaUpdatePlan(
+    OtaManifest Manifest,
+    IReadOnlyList<OtaModuleInfo> ModulesToDownload,
+    IReadOnlyList<OtaModuleInfo> UpToDateModules,
+    long DownloadBytes,
+    long TotalBytes
 );
 
 /// <summary>
 /// OTA-обновления Windows-клиента и Android APK через GitHub Releases с обязательной проверкой SHA256.
-/// Разрешает скачивание только с официальных доменов GitHub репозитория H3H-holylord/H3H-Cam.
+/// Поддерживает умные дифференциальные обновления по update-manifest.json (загружаются только изменившиеся модули)
+/// и сохраняет фоллбэк на полный Portable.zip для обратной совместимости.
 /// </summary>
 public static class OtaUpdater {
     public const string ReleasesLatestApi = "https://api.github.com/repos/H3H-holylord/H3H-Cam/releases/latest";
+    public const string InstalledStateFileName = ".h3h-installed.json";
     private const string TrustedRepoPrefix = "https://github.com/H3H-holylord/H3H-Cam/";
     private const string TrustedObjectsPrefix = "https://objects.githubusercontent.com/";
     private const string TrustedReleaseAssetsPrefix = "https://release-assets.githubusercontent.com/";
@@ -84,6 +123,12 @@ public static class OtaUpdater {
             url.StartsWith(TrustedReleaseAssetsPrefix, StringComparison.Ordinal)
         );
 
+    public static string FormatBytes(long bytes) {
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024L * 1024L) return string.Format(CultureInfo.InvariantCulture, "{0:F1} KB", bytes / 1024.0);
+        return string.Format(CultureInfo.InvariantCulture, "{0:F1} MB", bytes / (1024.0 * 1024.0));
+    }
+
     public static string? ParseSha256Sums(string content, string fileName) {
         if (string.IsNullOrWhiteSpace(content) || string.IsNullOrWhiteSpace(fileName)) return null;
         var target = fileName.Trim();
@@ -114,7 +159,7 @@ public static class OtaUpdater {
             ? urlEl.GetString() ?? "https://github.com/H3H-holylord/H3H-Cam/releases"
             : "https://github.com/H3H-holylord/H3H-Cam/releases";
 
-        string? portableName = null, portableUrl = null, apkName = null, apkUrl = null, sumsUrl = null;
+        string? portableName = null, portableUrl = null, apkName = null, apkUrl = null, sumsUrl = null, manifestUrl = null;
         long portableSize = 0, apkSize = 0;
 
         if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array) {
@@ -123,7 +168,9 @@ public static class OtaUpdater {
                 var dl = asset.TryGetProperty("browser_download_url", out var au) ? au.GetString() ?? "" : "";
                 var size = asset.TryGetProperty("size", out var asz) && asz.TryGetInt64(out var sz) ? sz : 0;
                 if (!IsTrustedDownloadUrl(dl)) continue;
-                if (name.EndsWith("-Portable.zip", StringComparison.OrdinalIgnoreCase)) {
+                if (name.Equals("update-manifest.json", StringComparison.OrdinalIgnoreCase)) {
+                    manifestUrl = dl;
+                } else if (name.EndsWith("-Portable.zip", StringComparison.OrdinalIgnoreCase)) {
                     portableName = name; portableUrl = dl; portableSize = size;
                 } else if (name.EndsWith(".apk", StringComparison.OrdinalIgnoreCase)) {
                     apkName = name; apkUrl = dl; apkSize = size;
@@ -133,15 +180,213 @@ public static class OtaUpdater {
             }
         }
 
-        if (portableUrl == null && apkUrl == null) return null;
+        if (portableUrl == null && apkUrl == null && manifestUrl == null) return null;
         return new OtaReleaseInfo(tag, version, title, notes, htmlUrl,
-            portableName, portableUrl, portableSize, apkName, apkUrl, apkSize, sumsUrl);
+            portableName, portableUrl, portableSize, apkName, apkUrl, apkSize, sumsUrl, manifestUrl);
+    }
+
+    public static OtaManifest? ParseManifestJson(string rawJson) {
+        if (string.IsNullOrWhiteSpace(rawJson)) return null;
+        using var doc = JsonDocument.Parse(rawJson);
+        var root = doc.RootElement;
+        var schema = root.TryGetProperty("schemaVersion", out var scEl) && scEl.TryGetInt32(out var sc) ? sc : 0;
+        var version = root.TryGetProperty("version", out var vEl) ? vEl.GetString()?.Trim() ?? "" : "";
+        var tag = root.TryGetProperty("tag", out var tEl) ? tEl.GetString()?.Trim() ?? "" : "";
+        var depsTag = root.TryGetProperty("depsTag", out var dtEl) ? dtEl.GetString()?.Trim() ?? "" : "";
+        if (schema != 1 || version.Length == 0) return null;
+
+        var modules = new List<OtaModuleInfo>();
+        if (root.TryGetProperty("modules", out var modsEl) && modsEl.ValueKind == JsonValueKind.Array) {
+            foreach (var m in modsEl.EnumerateArray()) {
+                var id = GetStr(m, "id");
+                var fileName = GetStr(m, "fileName");
+                var url = GetStr(m, "url");
+                var sha256 = GetStr(m, "sha256").ToLowerInvariant();
+                if (id.Length == 0 || fileName.Length == 0 || sha256.Length != 64 || !IsTrustedDownloadUrl(url))
+                    continue;
+
+                var verifyFiles = new List<OtaVerifyFile>();
+                if (m.TryGetProperty("verifyFiles", out var vfEl) && vfEl.ValueKind == JsonValueKind.Array) {
+                    foreach (var vf in vfEl.EnumerateArray()) {
+                        var p = GetStr(vf, "path");
+                        var h = GetStr(vf, "sha256").ToLowerInvariant();
+                        if (p.Length > 0 && h.Length == 64) verifyFiles.Add(new OtaVerifyFile(p, h));
+                    }
+                }
+
+                modules.Add(new OtaModuleInfo(
+                    Id: id,
+                    NameRu: GetStr(m, "nameRu"),
+                    NameEn: GetStr(m, "nameEn"),
+                    Required: GetBool(m, "required"),
+                    DefaultSelected: GetBool(m, "defaultSelected"),
+                    IsRawFile: GetBool(m, "isRawFile"),
+                    TargetPath: GetStr(m, "targetPath"),
+                    CleanupPattern: GetStr(m, "cleanupPattern"),
+                    Version: GetStr(m, "version"),
+                    FileName: fileName,
+                    Url: url,
+                    Size: GetLong(m, "size"),
+                    Sha256: sha256,
+                    VerifyFiles: verifyFiles
+                ));
+            }
+        }
+
+        return modules.Count > 0 ? new OtaManifest(schema, version, tag, depsTag, modules) : null;
+    }
+
+    public static async Task<OtaManifest?> FetchManifestAsync(string manifestUrl, CancellationToken ct = default) {
+        if (!IsTrustedDownloadUrl(manifestUrl))
+            throw new InvalidOperationException("Untrusted update-manifest.json URL.");
+        using var resp = await SendTrustedGetAsync(manifestUrl, accept: null, ct);
+        var json = await resp.Content.ReadAsStringAsync(ct);
+        return ParseManifestJson(json);
+    }
+
+    /// <summary>
+    /// Вычисляет минимальную дельту модулей для обновления целевой папки Windows-клиента.
+    /// Проверяет реальный SHA256 каждого контрольного файла на диске + .h3h-installed.json.
+    /// </summary>
+    public static OtaUpdatePlan PlanModularUpdate(
+        OtaManifest manifest,
+        string targetDir,
+        bool includeApk = false,
+        ISet<string>? optionalIncludeIds = null) {
+        var installedArchives = ReadInstalledArchiveHashes(targetDir);
+        var toDownload = new List<OtaModuleInfo>();
+        var upToDate = new List<OtaModuleInfo>();
+
+        foreach (var mod in manifest.Modules) {
+            if (mod.Id.Equals("apk", StringComparison.OrdinalIgnoreCase) && !includeApk) continue;
+
+            // Для необязательных модулей (например ai, ffplay) проверяем, установлены ли они уже локально
+            if (!mod.Required) {
+                var explicitlyRequested = optionalIncludeIds != null && optionalIncludeIds.Contains(mod.Id);
+                var presentLocally = installedArchives.ContainsKey(mod.Id) || HasAnyVerifyFileOnDisk(mod, targetDir);
+                if (!explicitlyRequested && !presentLocally) continue;
+            }
+
+            if (IsModuleUpToDate(mod, targetDir, installedArchives)) {
+                upToDate.Add(mod);
+            } else {
+                toDownload.Add(mod);
+            }
+        }
+
+        var dlBytes = toDownload.Sum(m => Math.Max(0L, m.Size));
+        var totalBytes = dlBytes + upToDate.Sum(m => Math.Max(0L, m.Size));
+        return new OtaUpdatePlan(manifest, toDownload, upToDate, dlBytes, totalBytes);
+    }
+
+    private static bool HasAnyVerifyFileOnDisk(OtaModuleInfo mod, string targetDir) {
+        if (string.IsNullOrWhiteSpace(targetDir) || !Directory.Exists(targetDir)) return false;
+        foreach (var vf in mod.VerifyFiles) {
+            var full = ResolveSafeChildPath(targetDir, vf.Path);
+            if (File.Exists(full)) return true;
+        }
+        return false;
+    }
+
+    private static bool IsModuleUpToDate(
+        OtaModuleInfo mod,
+        string targetDir,
+        Dictionary<string, string> installedArchives) {
+        if (string.IsNullOrWhiteSpace(targetDir) || !Directory.Exists(targetDir)) return false;
+        if (mod.VerifyFiles.Count == 0) {
+            return installedArchives.TryGetValue(mod.Id, out var recorded) &&
+                   recorded.Equals(mod.Sha256, StringComparison.OrdinalIgnoreCase);
+        }
+
+        foreach (var vf in mod.VerifyFiles) {
+            var full = ResolveSafeChildPath(targetDir, vf.Path);
+            if (!File.Exists(full)) return false;
+            var actual = ComputeFileSha256(full);
+            if (!actual.Equals(vf.Sha256, StringComparison.OrdinalIgnoreCase)) return false;
+        }
+
+        if (installedArchives.TryGetValue(mod.Id, out var recHash) &&
+            !string.IsNullOrWhiteSpace(recHash) &&
+            !recHash.Equals(mod.Sha256, StringComparison.OrdinalIgnoreCase)) {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static Dictionary<string, string> ReadInstalledArchiveHashes(string targetDir) {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try {
+            var statePath = Path.Combine(targetDir, InstalledStateFileName);
+            if (!File.Exists(statePath)) return result;
+            using var doc = JsonDocument.Parse(File.ReadAllText(statePath, Encoding.UTF8));
+            if (doc.RootElement.TryGetProperty("modules", out var modsEl) && modsEl.ValueKind == JsonValueKind.Object) {
+                foreach (var prop in modsEl.EnumerateObject()) {
+                    var sha = GetStr(prop.Value, "archiveSha256").ToLowerInvariant();
+                    if (sha.Length == 64) result[prop.Name] = sha;
+                }
+            }
+        } catch { }
+        return result;
+    }
+
+    public static string ComputeFileSha256(string path) {
+        using var sha = SHA256.Create();
+        using var fs = File.OpenRead(path);
+        return Convert.ToHexString(sha.ComputeHash(fs)).ToLowerInvariant();
     }
 
     public static async Task<OtaReleaseInfo?> CheckLatestAsync(CancellationToken ct = default) {
         using var resp = await SendTrustedGetAsync(ReleasesLatestApi, accept: "application/vnd.github+json", ct);
         var json = await resp.Content.ReadAsStringAsync(ct);
         return ParseReleaseJson(json);
+    }
+
+    public static async Task<string> DownloadVerifiedModuleAsync(
+        OtaModuleInfo module,
+        string destDir,
+        IProgress<long>? bytesProgress,
+        CancellationToken ct) {
+        if (!IsTrustedDownloadUrl(module.Url))
+            throw new InvalidOperationException("Untrusted module download URL.");
+        if (module.Sha256.Length != 64)
+            throw new InvalidDataException($"Missing SHA256 checksum for module {module.Id}.");
+
+        Directory.CreateDirectory(destDir);
+        var destPath = Path.Combine(destDir, Path.GetFileName(module.FileName));
+        var tempPath = destPath + ".part";
+        if (File.Exists(tempPath)) File.Delete(tempPath);
+
+        using (var resp = await SendTrustedGetAsync(module.Url, accept: null, ct, HttpCompletionOption.ResponseHeadersRead)) {
+            await using var netStream = await resp.Content.ReadAsStreamAsync(ct);
+            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            await using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true)) {
+                var buffer = new byte[65536];
+                long downloaded = 0;
+                long lastReported = 0;
+                while (true) {
+                    var read = await netStream.ReadAsync(buffer, ct);
+                    if (read <= 0) break;
+                    await fs.WriteAsync(buffer.AsMemory(0, read), ct);
+                    sha.AppendData(buffer, 0, read);
+                    downloaded += read;
+                    if (downloaded - lastReported >= 131072 || downloaded == module.Size) {
+                        lastReported = downloaded;
+                        bytesProgress?.Report(downloaded);
+                    }
+                }
+                bytesProgress?.Report(downloaded);
+            }
+            var actualSha = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
+            if (!actualSha.Equals(module.Sha256, StringComparison.OrdinalIgnoreCase)) {
+                try { File.Delete(tempPath); } catch { }
+                throw new InvalidDataException($"SHA256 mismatch for {module.FileName}: file is corrupted or modified.");
+            }
+        }
+
+        if (File.Exists(destPath)) File.Delete(destPath);
+        File.Move(tempPath, destPath);
+        return destPath;
     }
 
     public static async Task<string> DownloadAndVerifyAssetAsync(
@@ -203,19 +448,76 @@ public static class OtaUpdater {
         return destPath;
     }
 
+    public static void LaunchModularSelfUpdate(
+        OtaUpdatePlan plan,
+        IReadOnlyList<(OtaModuleInfo Module, string LocalFilePath)> verifiedModules,
+        string targetAppDir) {
+        var stageRoot = Path.Combine(Path.GetTempPath(), "H3HCam-OTA-" + Guid.NewGuid().ToString("N")[..8]);
+        var extractDir = Path.Combine(stageRoot, "extracted");
+        Directory.CreateDirectory(extractDir);
+
+        var cleanupPatterns = new List<string>();
+        foreach (var (mod, localPath) in verifiedModules) {
+            if (!string.IsNullOrWhiteSpace(mod.CleanupPattern)) {
+                var pat = Path.GetFileName(mod.CleanupPattern);
+                if (!string.IsNullOrWhiteSpace(pat)) cleanupPatterns.Add(pat);
+            }
+            if (mod.IsRawFile) {
+                var rel = string.IsNullOrWhiteSpace(mod.TargetPath) ? mod.FileName : mod.TargetPath;
+                var dst = ResolveSafeChildPath(extractDir, rel);
+                Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
+                File.Copy(localPath, dst, overwrite: true);
+            } else {
+                ExtractZipSafely(localPath, extractDir);
+            }
+        }
+
+        // Сохраняем актуальное состояние модулей в .h3h-installed.json внутри staging-папки
+        var mergedModules = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in ReadInstalledArchiveHashes(targetAppDir)) {
+            mergedModules[kv.Key] = new { version = "", archiveSha256 = kv.Value };
+        }
+        foreach (var m in plan.UpToDateModules) {
+            mergedModules[m.Id] = new { version = m.Version, archiveSha256 = m.Sha256 };
+        }
+        foreach (var (m, _) in verifiedModules) {
+            mergedModules[m.Id] = new { version = m.Version, archiveSha256 = m.Sha256 };
+        }
+        var stateJson = JsonSerializer.Serialize(new {
+            version = plan.Manifest.Version,
+            updatedUtc = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
+            modules = mergedModules
+        }, new JsonSerializerOptions { WriteIndented = true });
+        File.WriteAllText(Path.Combine(extractDir, InstalledStateFileName), stateJson, new UTF8Encoding(false));
+
+        LaunchCopyAndRestartScript(stageRoot, extractDir, targetAppDir, cleanupPatterns);
+    }
+
     public static void LaunchWindowsSelfUpdate(string verifiedZipPath, string targetAppDir) {
         var stageRoot = Path.Combine(Path.GetTempPath(), "H3HCam-OTA-" + Guid.NewGuid().ToString("N")[..8]);
         var extractDir = Path.Combine(stageRoot, "extracted");
         Directory.CreateDirectory(extractDir);
         ExtractZipSafely(verifiedZipPath, extractDir);
+        LaunchCopyAndRestartScript(stageRoot, extractDir, targetAppDir, ["H3H-Cam-*.apk"]);
+    }
 
+    private static void LaunchCopyAndRestartScript(
+        string stageRoot,
+        string extractDir,
+        string targetAppDir,
+        IReadOnlyList<string> cleanupPatterns) {
         var targetFull = Path.GetFullPath(targetAppDir).TrimEnd('\\');
         var exePath = Path.Combine(targetFull, "H3HCam Receiver.exe");
         var currentPid = Environment.ProcessId;
         var scriptPath = Path.Combine(stageRoot, "apply-update.cmd");
 
-        // Безопасное обновление: ждём выхода текущего процесса, синхронизируем файлы Portable,
-        // удаляем старые H3H-Cam-*.apk, запускаем обновлённый EXE и чистим временную папку.
+        var cleanupLines = new StringBuilder();
+        foreach (var pat in cleanupPatterns.Distinct(StringComparer.OrdinalIgnoreCase)) {
+            cleanupLines.AppendLine($"del /Q \"%DST%\\{pat}\" 2>nul");
+        }
+
+        // Безопасное обновление: ждём выхода текущего процесса, копируем только изменённые файлы
+        // (не затрагивая нетронутые tools/ и models/), запускаем обновлённый EXE и чистим temp.
         var script = $@"@echo off
 chcp 65001 >nul
 set ""PID={currentPid}""
@@ -227,8 +529,7 @@ for /L %%i in (1,1,30) do (
     ping -n 2 127.0.0.1 >nul
 )
 :copyfiles
-del /Q ""%DST%\H3H-Cam-*.apk"" 2>nul
-robocopy ""%SRC%"" ""%DST%"" /E /IS /IT /R:5 /W:1 /NFL /NDL /NJH /NJS /NC /NS >nul
+{cleanupLines}robocopy ""%SRC%"" ""%DST%"" /E /IS /IT /R:5 /W:1 /NFL /NDL /NJH /NJS /NC /NS >nul
 if exist ""{exePath}"" start """" ""{exePath}""
 rd /S /Q ""{stageRoot}"" 2>nul
 ";
@@ -238,6 +539,14 @@ rd /S /Q ""{stageRoot}"" 2>nul
             CreateNoWindow = true,
             WorkingDirectory = Path.GetTempPath()
         });
+    }
+
+    private static string ResolveSafeChildPath(string rootDir, string relativePath) {
+        var fullRoot = Path.GetFullPath(rootDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var combined = Path.GetFullPath(Path.Combine(fullRoot, relativePath.Replace('/', Path.DirectorySeparatorChar)));
+        if (!combined.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Blocked unsafe path outside install directory: " + relativePath);
+        return combined;
     }
 
     private static void ExtractZipSafely(string zipPath, string destinationDir) {
@@ -262,7 +571,7 @@ rd /S /Q ""{stageRoot}"" 2>nul
         CancellationToken ct,
         HttpCompletionOption completion = HttpCompletionOption.ResponseContentRead) {
         var current = initialUrl;
-        for (var hop = 0; hop < 5; hop++) {
+        for (var hop = 0; hop < 6; hop++) {
             using var req = new HttpRequestMessage(HttpMethod.Get, current);
             if (!string.IsNullOrWhiteSpace(accept)) req.Headers.Accept.ParseAdd(accept);
             var resp = await Http.SendAsync(req, completion, ct);
@@ -286,4 +595,13 @@ rd /S /Q ""{stageRoot}"" 2>nul
         }
         throw new HttpRequestException("Too many redirects while contacting GitHub Releases.");
     }
+
+    private static string GetStr(JsonElement el, string prop) =>
+        el.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()?.Trim() ?? "" : "";
+
+    private static bool GetBool(JsonElement el, string prop) =>
+        el.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.True;
+
+    private static long GetLong(JsonElement el, string prop) =>
+        el.TryGetProperty(prop, out var v) && v.TryGetInt64(out var n) ? n : 0L;
 }
