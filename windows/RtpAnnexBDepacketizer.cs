@@ -23,6 +23,7 @@ public sealed class RtpAnnexBDepacketizer {
     private bool seenConfigNal;
     private bool waitingKeyframe = true;
     private uint? activeTimestamp;
+    public bool LastEmittedWasKeyframe { get; private set; }
 
     public RtpAnnexBDepacketizer(string codec = "h264") {
         isHevc = string.Equals(codec, "hevc", StringComparison.OrdinalIgnoreCase);
@@ -36,6 +37,21 @@ public sealed class RtpAnnexBDepacketizer {
         seenConfigNal = false;
         waitingKeyframe = true;
         activeTimestamp = null;
+        LastEmittedWasKeyframe = false;
+    }
+
+    /// <summary>
+    /// Переводит депакетизатор в режим ожидания следующего ключевого кадра (IDR),
+    /// чтобы после сброса переполненной очереди не кормить декодер осиротевшими P-кадрами.
+    /// </summary>
+    public void RequireKeyframe() {
+        unit.SetLength(0);
+        fragment.SetLength(0);
+        inFragment = false;
+        hasKeyframeNal = false;
+        waitingKeyframe = true;
+        activeTimestamp = null;
+        LastEmittedWasKeyframe = false;
     }
 
     /// <summary>
@@ -86,6 +102,7 @@ public sealed class RtpAnnexBDepacketizer {
             bool ready = !waitingKeyframe || (seenConfigNal && hasKeyframeNal);
             if (ready) {
                 waitingKeyframe = false;
+                LastEmittedWasKeyframe = hasKeyframeNal;
                 var aud = isHevc ? AudHevc : AudH264;
                 unit.Write(aud, 0, aud.Length);
                 result = unit.ToArray();

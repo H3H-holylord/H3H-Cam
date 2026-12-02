@@ -54,8 +54,10 @@ public partial class MainWindow : Window {
     private byte[]? processedPreviewBuffer;
     private byte[]? overlayBuffer;
     private byte[]? lastUnmutedPreviewFrame;
+    private int previewFreezeCounter;
     private readonly byte[] scopeRenderBuffer = new byte[VideoScopesRenderer.ScopeWidth * VideoScopesRenderer.ScopeHeight * 4];
     private long lastScopeTickMs;
+    private long lastHeavyPreviewTickMs;
     private WifiDiscoveryService? wifiDiscovery;
     private ObsWebSocketClient? obsClient;
     private ObsLiveState lastObsState = new(false, "", false, false, false, false, "OBS не подключён");
@@ -1929,15 +1931,29 @@ public partial class MainWindow : Window {
                                 if (s.PrivacyMute) {
                                     SmartPrivacySlate.RenderBgra(toDraw, w, h, s, lastUnmutedPreviewFrame);
                                 } else {
-                                    if (lastUnmutedPreviewFrame == null || lastUnmutedPreviewFrame.Length != needed) {
-                                        lastUnmutedPreviewFrame = new byte[needed];
-                                    }
-                                    Buffer.BlockCopy(toDraw, 0, lastUnmutedPreviewFrame, 0, needed);
-
                                     bool hasColor = StudioEffectsProcessor.HasColorAdjustment(
                                         s.ColorProfile, s.Brightness, s.Contrast, s.Saturation,
                                         s.WbRedGain, s.WbGreenGain, s.WbBlueGain, s.LutPath, s.LutStrength);
-                                    if (s.BackgroundEffect != "none" || s.SkinSmoothing || hasColor) {
+                                    bool hasHeavyPreview = s.BackgroundEffect != "none" || s.SkinSmoothing || hasColor;
+                                    // Когда активен внешний GPU/VirtualCam вывод и включены CPU-эффекты/LUT в превью,
+                                    // ограничиваем перерисовку окошка превью до ~30 FPS, чтобы не отнимать CPU у 60 FPS видеопотока.
+                                    if (hasHeavyPreview && (s.SpoutOutput || s.VirtualCamera)) {
+                                        long nowPreviewMs = Environment.TickCount64;
+                                        if (nowPreviewMs - lastHeavyPreviewTickMs < 32) {
+                                            Interlocked.Exchange(ref renderingFrame, 0);
+                                            return;
+                                        }
+                                        lastHeavyPreviewTickMs = nowPreviewMs;
+                                    }
+
+                                    if (lastUnmutedPreviewFrame == null || lastUnmutedPreviewFrame.Length != needed) {
+                                        lastUnmutedPreviewFrame = new byte[needed];
+                                        Buffer.BlockCopy(toDraw, 0, lastUnmutedPreviewFrame, 0, needed);
+                                    } else if ((++previewFreezeCounter % 12) == 0) {
+                                        Buffer.BlockCopy(toDraw, 0, lastUnmutedPreviewFrame, 0, needed);
+                                    }
+
+                                    if (hasHeavyPreview) {
                                         if (processedPreviewBuffer == null || processedPreviewBuffer.Length != needed) {
                                             processedPreviewBuffer = new byte[needed];
                                         }
@@ -2659,7 +2675,7 @@ public partial class MainWindow : Window {
             var apkPath = Directory.EnumerateFiles(AppContext.BaseDirectory, "H3H-Cam-*.apk")
                 .OrderByDescending(File.GetLastWriteTimeUtc)
                 .ThenByDescending(p => p, StringComparer.OrdinalIgnoreCase)
-                .FirstOrDefault() ?? Path.Combine(AppContext.BaseDirectory, "H3H-Cam-5.0.6.apk");
+                .FirstOrDefault() ?? Path.Combine(AppContext.BaseDirectory, "H3H-Cam-5.0.7.apk");
             var apkFileName = Path.GetFileName(apkPath);
             int apkPort = 0;
             if (File.Exists(apkPath)) {

@@ -136,13 +136,21 @@ public sealed class CubeLut3D {
     public static CubeLut3D ParseCubeFile(string filePath) =>
         ParseCubeText(File.ReadAllText(filePath), filePath);
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void ApplyPixel(ref byte r, ref byte g, ref byte b, float strength) {
-        if (strength <= 0.001f) return;
-        strength = Math.Clamp(strength, 0f, 1f);
+    private static readonly ParallelOptions LutParallelOptions = new() { MaxDegreeOfParallelism = 2 };
 
-        int maxIdx = Size - 1;
-        float scale = maxIdx / 255.0f;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public unsafe void ApplyPixel(ref byte r, ref byte g, ref byte b, float strength) {
+        if (strength <= 0.001f) return;
+        if (strength > 1f) strength = 1f;
+        fixed (float* t = table) {
+            ApplyPixelFast(t, Size, ref r, ref g, ref b, strength);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static unsafe void ApplyPixelFast(float* t, int size, ref byte r, ref byte g, ref byte b, float strength) {
+        int maxIdx = size - 1;
+        float scale = maxIdx * (1f / 255.0f);
         float rf = r * scale;
         float gf = g * scale;
         float bf = b * scale;
@@ -151,54 +159,75 @@ public sealed class CubeLut3D {
         int g0 = (int)gf; int g1 = g0 < maxIdx ? g0 + 1 : maxIdx; float dg = gf - g0;
         int b0 = (int)bf; int b1 = b0 < maxIdx ? b0 + 1 : maxIdx; float db = bf - b0;
 
-        int strideG = Size * 3;
-        int strideB = Size * strideG;
+        int strideG = size * 3;
+        int strideB = size * strideG;
+        int b0Off = b0 * strideB;
+        int b1Off = b1 * strideB;
+        int g0Off = g0 * strideG;
+        int g1Off = g1 * strideG;
+        int r0Off = r0 * 3;
+        int r1Off = r1 * 3;
 
-        int i000 = b0 * strideB + g0 * strideG + r0 * 3;
-        int i100 = b0 * strideB + g0 * strideG + r1 * 3;
-        int i010 = b0 * strideB + g1 * strideG + r0 * 3;
-        int i110 = b0 * strideB + g1 * strideG + r1 * 3;
-        int i001 = b1 * strideB + g0 * strideG + r0 * 3;
-        int i101 = b1 * strideB + g0 * strideG + r1 * 3;
-        int i011 = b1 * strideB + g1 * strideG + r0 * 3;
-        int i111 = b1 * strideB + g1 * strideG + r1 * 3;
+        float* p000 = t + b0Off + g0Off + r0Off;
+        float* p100 = t + b0Off + g0Off + r1Off;
+        float* p010 = t + b0Off + g1Off + r0Off;
+        float* p110 = t + b0Off + g1Off + r1Off;
+        float* p001 = t + b1Off + g0Off + r0Off;
+        float* p101 = t + b1Off + g0Off + r1Off;
+        float* p011 = t + b1Off + g1Off + r0Off;
+        float* p111 = t + b1Off + g1Off + r1Off;
 
-        var t = table;
-        for (int c = 0; c < 3; c++) {
-            float c00 = t[i000 + c] + (t[i100 + c] - t[i000 + c]) * dr;
-            float c10 = t[i010 + c] + (t[i110 + c] - t[i010 + c]) * dr;
-            float c01 = t[i001 + c] + (t[i101 + c] - t[i001 + c]) * dr;
-            float c11 = t[i011 + c] + (t[i111 + c] - t[i011 + c]) * dr;
-            float c0 = c00 + (c10 - c00) * dg;
-            float c1 = c01 + (c11 - c01) * dg;
-            float mapped = (c0 + (c1 - c0) * db) * 255.0f;
+        // Развёрнутая трилинейная интерполяция по R, G, B без MathF.Round и проверок границ массива
+        float c00R = p000[0] + (p100[0] - p000[0]) * dr;
+        float c10R = p010[0] + (p110[0] - p010[0]) * dr;
+        float c01R = p001[0] + (p101[0] - p001[0]) * dr;
+        float c11R = p011[0] + (p111[0] - p011[0]) * dr;
+        float mapR = ((c00R + (c10R - c00R) * dg) + ((c01R + (c11R - c01R) * dg) - (c00R + (c10R - c00R) * dg)) * db) * 255.0f;
 
-            if (c == 0) {
-                r = (byte)Math.Clamp((int)MathF.Round(r + (mapped - r) * strength), 0, 255);
-            } else if (c == 1) {
-                g = (byte)Math.Clamp((int)MathF.Round(g + (mapped - g) * strength), 0, 255);
-            } else {
-                b = (byte)Math.Clamp((int)MathF.Round(b + (mapped - b) * strength), 0, 255);
-            }
-        }
+        float c00G = p000[1] + (p100[1] - p000[1]) * dr;
+        float c10G = p010[1] + (p110[1] - p010[1]) * dr;
+        float c01G = p001[1] + (p101[1] - p001[1]) * dr;
+        float c11G = p011[1] + (p111[1] - p011[1]) * dr;
+        float mapG = ((c00G + (c10G - c00G) * dg) + ((c01G + (c11G - c01G) * dg) - (c00G + (c10G - c00G) * dg)) * db) * 255.0f;
+
+        float c00B = p000[2] + (p100[2] - p000[2]) * dr;
+        float c10B = p010[2] + (p110[2] - p010[2]) * dr;
+        float c01B = p001[2] + (p101[2] - p001[2]) * dr;
+        float c11B = p011[2] + (p111[2] - p011[2]) * dr;
+        float mapB = ((c00B + (c10B - c00B) * dg) + ((c01B + (c11B - c01B) * dg) - (c00B + (c10B - c00B) * dg)) * db) * 255.0f;
+
+        int nr = (int)(r + (mapR - r) * strength + 0.5f);
+        int ng = (int)(g + (mapG - g) * strength + 0.5f);
+        int nb = (int)(b + (mapB - b) * strength + 0.5f);
+        r = (byte)(nr < 0 ? 0 : (nr > 255 ? 255 : nr));
+        g = (byte)(ng < 0 ? 0 : (ng > 255 ? 255 : ng));
+        b = (byte)(nb < 0 ? 0 : (nb > 255 ? 255 : nb));
     }
 
-    public void ApplyBgraFrame(byte[] bgra, int width, int height, float strength) {
+    public unsafe void ApplyBgraFrame(byte[] bgra, int width, int height, float strength) {
         if (strength <= 0.001f || bgra.Length < width * height * 4) return;
+        float clampedStrength = strength > 1f ? 1f : strength;
         int stride = width * 4;
-        Parallel.For(0, height, y => {
-            int row = y * stride;
-            for (int x = 0; x < width; x++) {
-                int idx = row + x * 4;
-                byte b = bgra[idx];
-                byte g = bgra[idx + 1];
-                byte r = bgra[idx + 2];
-                ApplyPixel(ref r, ref g, ref b, strength);
-                bgra[idx] = b;
-                bgra[idx + 1] = g;
-                bgra[idx + 2] = r;
-            }
-        });
+        int size = Size;
+        fixed (byte* pBgra = bgra)
+        fixed (float* pTable = table) {
+            nint bgraAddr = (nint)pBgra;
+            nint tableAddr = (nint)pTable;
+            Parallel.For(0, height, LutParallelOptions, y => {
+                byte* row = (byte*)bgraAddr + y * stride;
+                float* t = (float*)tableAddr;
+                for (int x = 0; x < width; x++) {
+                    byte* px = row + (x << 2);
+                    byte b = px[0];
+                    byte g = px[1];
+                    byte r = px[2];
+                    ApplyPixelFast(t, size, ref r, ref g, ref b, clampedStrength);
+                    px[0] = b;
+                    px[1] = g;
+                    px[2] = r;
+                }
+            });
+        }
     }
 
     private static float SmoothContrast(float x, float contrast) {

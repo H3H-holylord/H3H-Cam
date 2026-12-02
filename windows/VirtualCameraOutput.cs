@@ -16,6 +16,7 @@ public sealed class VirtualCameraOutput : IAsyncDisposable {
     private readonly Task? slatePump;
     private readonly RtpAnnexBDepacketizer? depacketizer;
     private readonly Channel<byte[]>? stdinChannel;
+    private readonly Action? onRequestIdr;
     private readonly object depacketizerLock = new();
     private Settings settings;
     private readonly object slateLock = new();
@@ -70,16 +71,29 @@ public sealed class VirtualCameraOutput : IAsyncDisposable {
     public void PushRtp(ReadOnlySpan<byte> rtpPacket) {
         if (depacketizer == null || stdinChannel == null || stop.IsCancellationRequested) return;
         byte[]? au;
+        bool isKeyframe;
         lock (depacketizerLock) {
             au = depacketizer.Push(rtpPacket);
+            isKeyframe = depacketizer.LastEmittedWasKeyframe;
         }
         if (au != null) {
-            stdinChannel.Writer.TryWrite(au);
+            if (!stdinChannel.Writer.TryWrite(au)) {
+                // Никогда не выбрасываем одиночный сжатый P-кадр: при переполнении очереди
+                // очищаем её целиком и восстанавливаемся строго с ближайшего IDR.
+                while (stdinChannel.Reader.TryRead(out _)) { }
+                if (isKeyframe) {
+                    stdinChannel.Writer.TryWrite(au);
+                } else {
+                    lock (depacketizerLock) { depacketizer.RequireKeyframe(); }
+                    onRequestIdr?.Invoke();
+                }
+            }
         }
     }
 
-    public VirtualCameraOutput(Settings settings, string? sdp, CancellationToken cancellation, Action<string> log) {
+    public VirtualCameraOutput(Settings settings, string? sdp, CancellationToken cancellation, Action<string> log, Action? onRequestIdr = null) {
         this.settings = settings.Clone();
+        this.onRequestIdr = onRequestIdr;
         var outDim = settings.OutputDimensions;
         var finalDim = settings.FinalOutputDimensions;
 
@@ -138,34 +152,36 @@ public sealed class VirtualCameraOutput : IAsyncDisposable {
                 var codecFmt = settings.Codec == "hevc" ? "hevc" : "h264";
                 var probe = settings.Codec == "hevc" ? "8192" : "4096";
                 depacketizer = new RtpAnnexBDepacketizer(codecFmt);
-                stdinChannel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(4) {
+                stdinChannel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(24) {
                     SingleReader = true,
-                    FullMode = BoundedChannelFullMode.DropOldest
+                    FullMode = BoundedChannelFullMode.Wait
                 });
                 decoder = Processes.Start(settings.FfmpegPath, [
                     "-hide_banner", "-loglevel", "warning",
                     "-flags", "low_delay",
-                    "-thread_type", "slice", "-threads", "4",
+                    "-thread_type", "slice", "-threads", "2",
                     "-analyzeduration", "0", "-probesize", probe,
                     "-f", codecFmt, "-i", "pipe:0",
                     "-map", "0:v:0", "-an",
+                    "-filter_threads", "2", "-filter_complex_threads", "2",
                     "-vf", vf,
                     "-pix_fmt", pixFmt,
                     "-fps_mode", "passthrough",
                     "-flush_packets", "1",
                     "-f", "rawvideo", "-y", pipePath
                 ], line => log("Direct/Virtual Cam · " + line), stdin: true, stdout: false, videoPriority: true);
-                stdinPump = PumpStdin(decoder, stdinChannel, stop.Token);
+                stdinPump = StartStdinPump(decoder, stdinChannel, stop.Token);
             } else {
                 decoder = Processes.Start(settings.FfmpegPath, [
                     "-hide_banner", "-loglevel", "warning", "-nostdin",
                     "-flags", "low_delay",
-                    "-thread_type", "slice", "-threads", "4",
+                    "-thread_type", "slice", "-threads", "2",
                     "-analyzeduration", "50000", "-probesize", "65536",
                     "-protocol_whitelist", "file,udp,rtp",
                     "-buffer_size", "16777216", "-max_delay", "0", "-reorder_queue_size", "0",
                     "-i", sdp!,
                     "-map", "0:v:0", "-an",
+                    "-filter_threads", "2", "-filter_complex_threads", "2",
                     "-vf", vf,
                     "-pix_fmt", pixFmt,
                     "-fps_mode", "passthrough",
@@ -407,19 +423,22 @@ public sealed class VirtualCameraOutput : IAsyncDisposable {
         catch { }
     }
 
-    private static async Task PumpStdin(Process proc, Channel<byte[]> channel, CancellationToken ct) {
-        try {
-            var stream = proc.StandardInput.BaseStream;
-            await foreach (var au in channel.Reader.ReadAllAsync(ct)) {
-                if (proc.HasExited) break;
-                await stream.WriteAsync(au, ct);
-                await stream.FlushAsync(ct);
-            }
-        } catch (OperationCanceledException) {
-        } catch (IOException) {
-        } catch (ObjectDisposedException) {
-        } catch (InvalidOperationException) { }
-    }
+    private static Task StartStdinPump(Process proc, Channel<byte[]> channel, CancellationToken ct) =>
+        Task.Factory.StartNew(() => {
+            try {
+                var stream = proc.StandardInput.BaseStream;
+                while (channel.Reader.WaitToReadAsync(ct).AsTask().GetAwaiter().GetResult()) {
+                    while (channel.Reader.TryRead(out var au)) {
+                        if (proc.HasExited) return;
+                        stream.Write(au, 0, au.Length);
+                    }
+                    stream.Flush();
+                }
+            } catch (OperationCanceledException) {
+            } catch (IOException) {
+            } catch (ObjectDisposedException) {
+            } catch (InvalidOperationException) { }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
     public async ValueTask DisposeAsync() {
         stdinChannel?.Writer.TryComplete();

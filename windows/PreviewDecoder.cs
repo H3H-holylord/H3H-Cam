@@ -7,6 +7,7 @@ namespace S8Cam;
 public sealed class PreviewDecoder : IAsyncDisposable {
     private readonly string? sdpPath;
     private readonly Action<string> log;
+    private readonly Action? onRequestIdr;
     private readonly object lockObj = new();
     private readonly object depacketizerLock = new();
     private Settings settings;
@@ -22,10 +23,11 @@ public sealed class PreviewDecoder : IAsyncDisposable {
     public bool Alive => decoder?.HasExited == false;
     public bool UsesDirectPipe => string.IsNullOrWhiteSpace(sdpPath);
 
-    public PreviewDecoder(Settings settings, string? sdpPath, Action<string> log) {
+    public PreviewDecoder(Settings settings, string? sdpPath, Action<string> log, Action? onRequestIdr = null) {
         this.settings = settings;
         this.sdpPath = sdpPath;
         this.log = log;
+        this.onRequestIdr = onRequestIdr;
         StartDecoder();
     }
 
@@ -34,10 +36,22 @@ public sealed class PreviewDecoder : IAsyncDisposable {
         var ch = Volatile.Read(ref stdinChannel);
         if (dep == null || ch == null) return;
         byte[]? au;
+        bool isKeyframe;
         lock (depacketizerLock) {
             au = dep.Push(rtpPacket);
+            isKeyframe = dep.LastEmittedWasKeyframe;
         }
-        if (au != null) ch.Writer.TryWrite(au);
+        if (au != null) {
+            if (!ch.Writer.TryWrite(au)) {
+                while (ch.Reader.TryRead(out _)) { }
+                if (isKeyframe) {
+                    ch.Writer.TryWrite(au);
+                } else {
+                    lock (depacketizerLock) { dep.RequireKeyframe(); }
+                    onRequestIdr?.Invoke();
+                }
+            }
+        }
     }
 
     public static (int Width, int Height) PreviewDimensions(Settings s) {
@@ -69,18 +83,19 @@ public sealed class PreviewDecoder : IAsyncDisposable {
                     lock (depacketizerLock) {
                         depacketizer = new RtpAnnexBDepacketizer(codecFmt);
                     }
-                    var ch = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(3) {
+                    var ch = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(24) {
                         SingleReader = true,
-                        FullMode = BoundedChannelFullMode.DropOldest
+                        FullMode = BoundedChannelFullMode.Wait
                     });
                     stdinChannel = ch;
                     decoder = Processes.Start(settings.FfmpegPath, [
                         "-hide_banner", "-loglevel", "warning",
                         "-flags", "low_delay",
-                        "-thread_type", "slice", "-threads", "4",
+                        "-thread_type", "slice", "-threads", "2",
                         "-analyzeduration", "0", "-probesize", probe,
                         "-f", codecFmt, "-i", "pipe:0",
                         "-map", "0:v:0", "-an",
+                        "-filter_threads", "2", "-filter_complex_threads", "2",
                         "-vf", filter,
                         "-pix_fmt", "bgra",
                         "-fps_mode", "passthrough",
@@ -89,28 +104,31 @@ public sealed class PreviewDecoder : IAsyncDisposable {
                         "pipe:1"
                     ], line => log("PreviewDecoder · " + line), stdin: true, stdout: true, videoPriority: true);
                     var pStdin = decoder;
-                    stdinTask = Task.Run(async () => {
+                    stdinTask = Task.Factory.StartNew(() => {
                         try {
                             var stream = pStdin.StandardInput.BaseStream;
-                            await foreach (var au in ch.Reader.ReadAllAsync(ct)) {
-                                if (pStdin.HasExited) break;
-                                await stream.WriteAsync(au, ct);
-                                await stream.FlushAsync(ct);
+                            while (ch.Reader.WaitToReadAsync(ct).AsTask().GetAwaiter().GetResult()) {
+                                while (ch.Reader.TryRead(out var au)) {
+                                    if (pStdin.HasExited) return;
+                                    stream.Write(au, 0, au.Length);
+                                }
+                                stream.Flush();
                             }
                         } catch (OperationCanceledException) {
                         } catch (IOException) {
                         } catch (ObjectDisposedException) {
                         } catch (InvalidOperationException) { }
-                    }, ct);
+                    }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 } else {
                     decoder = Processes.Start(settings.FfmpegPath, [
                         "-hide_banner", "-loglevel", "warning", "-nostdin",
-                        "-flags", "low_delay", "-thread_type", "slice", "-threads", "4",
+                        "-flags", "low_delay", "-thread_type", "slice", "-threads", "2",
                         "-analyzeduration", "50000", "-probesize", "65536",
                         "-protocol_whitelist", "file,udp,rtp",
                         "-buffer_size", "8388608", "-max_delay", "0", "-reorder_queue_size", "0",
                         "-i", sdpPath!,
                         "-map", "0:v:0", "-an",
+                        "-filter_threads", "2", "-filter_complex_threads", "2",
                         "-vf", filter,
                         "-pix_fmt", "bgra",
                         "-fps_mode", "passthrough",

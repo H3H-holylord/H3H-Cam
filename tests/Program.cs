@@ -934,7 +934,14 @@ internal static class Program {
         var h264Pkts2 = h264Pack.Packetize(h264PFrame, 2_016_667);
         byte[]? depH264P = null;
         foreach (var pkt in h264Pkts2) depH264P = h264Dep.Push(pkt);
-        Assert(depH264P != null && depH264P.AsSpan(depH264P.Length - 6).SequenceEqual(new byte[] { 0, 0, 0, 1, 0x09, 0xF0 }), "h264 depacketizer emits P-frame with AUD after keyframe");
+        Assert(depH264P != null && !h264Dep.LastEmittedWasKeyframe && depH264P.AsSpan(depH264P.Length - 6).SequenceEqual(new byte[] { 0, 0, 0, 1, 0x09, 0xF0 }), "h264 depacketizer emits P-frame with AUD after keyframe");
+        h264Dep.RequireKeyframe();
+        byte[]? depAfterResyncP = null;
+        foreach (var pkt in h264Pack.Packetize(h264PFrame, 2_033_333)) depAfterResyncP = h264Dep.Push(pkt);
+        Assert(depAfterResyncP == null, "depacketizer drops orphaned P-frames after RequireKeyframe until next IDR");
+        byte[]? depAfterResyncIdr = null;
+        foreach (var pkt in h264Pack.Packetize(h264AnnexB.ToArray(), 2_050_000)) depAfterResyncIdr = h264Dep.Push(pkt);
+        Assert(depAfterResyncIdr != null && h264Dep.LastEmittedWasKeyframe, "depacketizer resumes cleanly on next IDR after RequireKeyframe");
 
         Assert(MainWindow.MaskIp("192.168.1.100") == "192.168.*.*", "mask ip");
         Assert(MainWindow.MaskSerial("R58M123456X") == "R5***6X", "mask serial");

@@ -156,7 +156,7 @@ public sealed class ReceiverEngine(Settings initialSettings, Action<string> log)
     public int? PreviewProcessId => settings.Preview && SharedPreview ? 1 : previewDecoder?.Alive == true ? 1 : ffplay?.Id;
 
     private VirtualCameraOutput CreateVirtualCamera(CancellationToken ct) {
-        var output = new VirtualCameraOutput(settings, null, ct, log);
+        var output = new VirtualCameraOutput(settings, null, ct, log, onRequestIdr: RequestIdr);
         output.SetPreviewEnabled(settings.Preview && previewActive);
         output.PreviewFrame += (frame, w, h) => {
             if (settings.Preview && ReferenceEquals(virtualCamera, output)) PreviewFrame?.Invoke(frame, w, h);
@@ -777,7 +777,7 @@ public sealed class ReceiverEngine(Settings initialSettings, Action<string> log)
         previewGeneration = Volatile.Read(ref sourceGeneration);
         if (previewDecoder == null) {
             try {
-                previewDecoder = new PreviewDecoder(settings, null, log);
+                previewDecoder = new PreviewDecoder(settings, null, log, onRequestIdr: RequestIdr);
                 previewDecoder.FrameReady += (buf, w, h) => PreviewFrame?.Invoke(buf, w, h);
             } catch (Exception ex) {
                 log("PreviewDecoder error: " + ex.Message);

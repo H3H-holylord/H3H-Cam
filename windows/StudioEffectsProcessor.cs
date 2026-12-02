@@ -22,6 +22,9 @@ public static class StudioEffectsProcessor {
     private static int cachedBgWidth, cachedBgHeight;
     private static readonly object bgLock = new();
 
+    private static readonly ParallelOptions EffectsParallelOptions = new() {
+        MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 2, 4)
+    };
     private static readonly float[] InvByteNorm = PrecomputeInvByteNorm();
     private static float[] PrecomputeInvByteNorm() {
         var tab = new float[256];
@@ -190,8 +193,8 @@ public static class StudioEffectsProcessor {
                 return;
             }
             // Profiles with cross-channel luminance/saturation retain their full transform.
-            // Ultra-fast color-only path: zero mask calculations, pure parallel color grading
-            Parallel.For(0, height, y => {
+            // Ultra-fast color-only path: zero mask calculations, bounded worker pool
+            Parallel.For(0, height, EffectsParallelOptions, y => {
                 int rowOffset = y * stride;
                 for (int x = 0; x < width; x++) {
                     int idx = rowOffset + (x * 4);
@@ -262,7 +265,7 @@ public static class StudioEffectsProcessor {
             }
 
             if (rentedAiMask != null && effect == "ai_bokeh" && !skinSmoothing && !hasColorAdj && blurred != null) {
-                Parallel.For(0, height, y => {
+                Parallel.For(0, height, EffectsParallelOptions, y => {
                     int rowOffset = y * stride;
                     int maskRow = y * width;
                     int bRow = downscaleBlur ? ((y >> 2) * (bw << 2)) : rowOffset;
@@ -301,7 +304,7 @@ public static class StudioEffectsProcessor {
                     }
                 });
             } else {
-                Parallel.For(0, height, y => {
+                Parallel.For(0, height, EffectsParallelOptions, y => {
                     int rowOffset = y * stride;
                     float dy = y - centerY;
                     float dy2 = dy * dy * invRadY2;
@@ -964,7 +967,7 @@ public static class StudioEffectsProcessor {
                     }
                 });
             } else {
-                Parallel.For(0, height, y => {
+                Parallel.For(0, height, EffectsParallelOptions, y => {
                     int rowOffset = y * width;
                     float dy = y - centerY;
                     float dy2 = dy * dy * invRadY2;

@@ -102,7 +102,7 @@ namespace H3HCam.Setup {
         private static HttpClient CreateHttpClient() {
             var handler = new HttpClientHandler { AllowAutoRedirect = false };
             var client = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(15) };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("H3HCam-SmartSetup/5.0.6");
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("H3HCam-SmartSetup/5.0.7");
             return client;
         }
 
