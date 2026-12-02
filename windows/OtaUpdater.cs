@@ -93,7 +93,7 @@ public static class OtaUpdater {
             }
         } catch { }
         var av = Assembly.GetExecutingAssembly().GetName().Version;
-        return av != null ? $"{av.Major}.{av.Minor}.{av.Build}" : "5.0.5";
+        return av != null ? $"{av.Major}.{av.Minor}.{av.Build}" : "5.0.6";
     }
 
     public static (int Major, int Minor, int Patch)? ParseVersion(string raw) {

@@ -140,6 +140,7 @@ public sealed class ReceiverEngine(Settings initialSettings, Action<string> log)
     public event Action<bool>? PreviewChanged;
     public event Action<byte[], int, int>? PreviewFrame;
     public bool Running => lifetime != null;
+    public IReadOnlyList<AdbDevice> DiscoveredDevices => adb.Devices;
     public bool RequiresRestart(Settings next) => requestedSettings.RequiresStreamRestart(next);
     public long SpoutFrames => virtualCamera?.SpoutFrames ?? 0;
     public long GpuDroppedFrames => virtualCamera?.GpuDroppedFrames ?? 0;

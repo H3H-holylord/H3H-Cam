@@ -1790,11 +1790,22 @@ public partial class MainWindow : Window {
             }
             var controller = new AdbController(next, Log);
             try {
-                await controller.Connect(operation.Token);
-            } catch (Exception) when (next.Transport == "wifi") {
-                var lanAdapters = WifiDiscoveryService.GetAllLocalLanIpv4();
-                var lanHint = lanAdapters.Count > 0 ? string.Join(", ", lanAdapters) : "LAN";
-                throw new IOException($"Смартфон по Wi-Fi не найден. Откройте обновлённый H3H Cam 5.0 на телефоне в одной Wi-Fi сети с ПК ({lanHint}), затем нажмите «НАЙТИ» или «QR Wi-Fi».");
+                try {
+                    await controller.Connect(operation.Token);
+                } catch (Exception) when (next.Transport == "wifi") {
+                    var lanAdapters = WifiDiscoveryService.GetAllLocalLanIpv4();
+                    var lanHint = lanAdapters.Count > 0 ? string.Join(", ", lanAdapters) : "LAN";
+                    throw new IOException($"Смартфон по Wi-Fi не найден. Откройте обновлённый H3H Cam 5.0 на телефоне в одной Wi-Fi сети с ПК ({lanHint}), затем нажмите «НАЙТИ» или «QR Wi-Fi».");
+                }
+            } finally {
+                // Всегда наполняем список найденных телефонов (в т.ч. если подключено 2+ устройств и требуется выбор)
+                if (controller.Devices.Count > 0) {
+                    filling = true;
+                    try {
+                        var keepSelection = string.IsNullOrWhiteSpace(controller.Serial) ? selectedDevKey : controller.Serial;
+                        UpdateDevices(controller.Devices, keepSelection);
+                    } finally { filling = false; }
+                }
             }
             var phone = await controller.GetCapabilities(operation.Token);
             filling = true;
@@ -2016,12 +2027,17 @@ public partial class MainWindow : Window {
             var activeDevKey = (settings.Transport == "wifi" && settings.WifiPairSession.Length > 0 && !string.IsNullOrWhiteSpace(settings.PhoneIp))
                 ? "wifi:" + Settings.EndpointHost(settings.PhoneIp)
                 : settings.DeviceSerial;
-            UpdateDevices(lastAdbDevices, activeDevKey);
+            UpdateDevices(engine.DiscoveredDevices.Count > 0 ? engine.DiscoveredDevices : lastAdbDevices, activeDevKey);
             filling = false;
             ConnectionLabel.Text = "●  Android connected";
         } catch (OperationCanceledException) {
             Log(L.Get("s_b0717c829207"));
         } catch (Exception ex) {
+            if (engine?.DiscoveredDevices.Count > 0) {
+                filling = true;
+                try { UpdateDevices(engine.DiscoveredDevices, (DeviceChoice.SelectedValue as string) ?? ""); }
+                finally { filling = false; }
+            }
             Log("START: " + ex.Message);
             StateText.Text = ex.Message;
             ConnectionLabel.Text = L.Get("s_695dfa7ab99f");
@@ -2643,7 +2659,7 @@ public partial class MainWindow : Window {
             var apkPath = Directory.EnumerateFiles(AppContext.BaseDirectory, "H3H-Cam-*.apk")
                 .OrderByDescending(File.GetLastWriteTimeUtc)
                 .ThenByDescending(p => p, StringComparer.OrdinalIgnoreCase)
-                .FirstOrDefault() ?? Path.Combine(AppContext.BaseDirectory, "H3H-Cam-5.0.5.apk");
+                .FirstOrDefault() ?? Path.Combine(AppContext.BaseDirectory, "H3H-Cam-5.0.6.apk");
             var apkFileName = Path.GetFileName(apkPath);
             int apkPort = 0;
             if (File.Exists(apkPath)) {

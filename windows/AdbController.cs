@@ -35,7 +35,7 @@ public sealed class AdbController(Settings initialSettings, Action<string> log) 
     }
 
     private Task<string> HostCommand(CancellationToken ct, params string[] args) =>
-        Processes.Run(Adb, args, ct);
+        RunAdbWithRecoveryAsync(Adb, args, ct);
 
     public async Task<IReadOnlyList<AdbDevice>> RefreshDevices(CancellationToken ct) {
         await HostCommand(ct, "start-server");
@@ -45,8 +45,36 @@ public sealed class AdbController(Settings initialSettings, Action<string> log) 
 
     public static async Task<IReadOnlyList<AdbDevice>> ListDevicesAsync(string adbPath, CancellationToken ct) {
         var adb = ToolPaths.Find("adb.exe", adbPath);
-        var output = await Processes.Run(adb, ["devices", "-l"], ct);
+        var output = await RunAdbWithRecoveryAsync(adb, ["devices", "-l"], ct);
         return ParseDevices(output);
+    }
+
+    public static bool IsTransientDaemonError(Exception ex) {
+        var msg = ex.Message ?? "";
+        return msg.Contains("protocol fault", StringComparison.OrdinalIgnoreCase) ||
+               msg.Contains("connection reset", StringComparison.OrdinalIgnoreCase) ||
+               msg.Contains("cannot connect to daemon", StringComparison.OrdinalIgnoreCase) ||
+               msg.Contains("failed to check server version", StringComparison.OrdinalIgnoreCase) ||
+               msg.Contains("daemon still not running", StringComparison.OrdinalIgnoreCase) ||
+               msg.Contains("doesn't match this client", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static async Task<string> RunAdbWithRecoveryAsync(string adbExe, IEnumerable<string> args, CancellationToken ct) {
+        var argList = args as string[] ?? args.ToArray();
+        for (var attempt = 0; attempt < 3; attempt++) {
+            try {
+                return await Processes.Run(adbExe, argList, ct);
+            } catch (IOException ex) when (attempt < 2 && !ct.IsCancellationRequested && IsTransientDaemonError(ex)) {
+                // При конфликте версий или сбросе фонового сервера adb.exe мягко перезапускаем демон и повторяем команду.
+                await Task.Delay(attempt == 0 ? 300 : 600, ct);
+                if (attempt == 1) {
+                    try { await Processes.Run(adbExe, ["kill-server"], ct, timeout: 4000); } catch { }
+                    await Task.Delay(250, ct);
+                }
+                try { await Processes.Run(adbExe, ["start-server"], ct, timeout: 8000); } catch { }
+            }
+        }
+        return await Processes.Run(adbExe, argList, ct);
     }
 
     public async Task<bool> TryReconnectUsb(CancellationToken ct, int maxRetries = 12, int delayMs = 1000) {

@@ -1393,6 +1393,13 @@ internal static class Program {
                {"name":"SHA256SUMS.txt","size":128,"browser_download_url":"https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.5/SHA256SUMS.txt"}
              ]}
             """;
+        Assert(AdbController.IsTransientDaemonError(new IOException("Процесс завершился с кодом -1: error: protocol fault (couldn't read status): connection reset")),
+            "AdbController classifies protocol fault / connection reset as transient daemon error");
+        Assert(AdbController.IsTransientDaemonError(new IOException("adb server version (41) doesn't match this client (42); killing...")),
+            "AdbController classifies server version mismatch as transient daemon error");
+        Assert(!AdbController.IsTransientDaemonError(new IOException("error: device unauthorized")),
+            "AdbController does not treat device unauthorized as daemon crash");
+
         Assert(OtaUpdater.FormatBytes(1769080) == "1.7 MB" && OtaUpdater.FormatBytes(85698288) == "81.7 MB" && OtaUpdater.FormatBytes(239104) == "233.5 KB",
             "OtaUpdater.FormatBytes formats KB and MB accurately");
         var parsedRelease = OtaUpdater.ParseReleaseJson(sampleReleaseJson);
