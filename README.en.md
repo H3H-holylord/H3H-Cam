@@ -1,41 +1,65 @@
 ![H3H Cam](docs/banner.svg)
 
-# Your Android phone as a Studio Camera & Microphone for Windows · 5.0.5 CineAtelier Studio
+# H3H Cam · 5.0.8 CineAtelier Studio
 
 [Русский](README.md) · **English**
 
-**H3H Cam 5.0.5** turns an Android phone into a low-latency camera and 48 kHz microphone for streaming, OBS Studio, video calls and recording. All camera, color and audio controls live on Windows while the phone captures and hardware-encodes video.
+[![Release](https://img.shields.io/badge/release-v5.0.8-46DFB5?style=flat-square)](https://github.com/H3H-holylord/H3H-Cam/releases/latest)
+[![Smart Installer](https://img.shields.io/badge/Setup.exe-233%20KB-2B6CB0?style=flat-square)](https://github.com/H3H-holylord/H3H-Cam/releases/latest/download/H3H-Cam-Setup.exe)
+[![Platform](https://img.shields.io/badge/Windows%2010%2F11%20x64%20%2B%20Android%208%2B-1E293B?style=flat-square)](https://github.com/H3H-holylord/H3H-Cam/releases/latest)
+[![License](https://img.shields.io/badge/license-GPL--3.0-green?style=flat-square)](LICENSE)
 
-[**Download full Portable 5.0.5**](https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.5/H3H-Cam-5.0.5-Portable.zip) · [Quick start](docs/QUICKSTART.en.md) · [Report a problem](https://github.com/H3H-holylord/H3H-Cam/issues)
+**H3H Cam** is a free, open-source app that turns any Android phone into a **studio webcam and 48 kHz microphone** for Windows, OBS Studio, Discord, Zoom, Telegram, and video recording.
 
-## New in 5.0.5 (CineAtelier Studio)
+No watermarks, no subscriptions, no resolution or 60 FPS paywalls. All camera, color, focus, and audio controls live in the Windows client while the phone hardware-encodes video (`H.264` / `HEVC`).
 
-- **Built-in OTA Updates (Windows + Android, SHA256-Verified)**: background update check against GitHub Releases, one-click Windows self-updater, one-click phone APK update via ADB from Windows, and direct in-app Android OTA installer via `FileProvider`. All downloads are verified against `SHA256SUMS.txt`.
-- **One-Click Anonymized Camera2 / CamX / CHI Profile Sharing**: Windows client offers both a 2-second quick profile (with `dumpsys media.camera`) and a safe stock-camera 4K60/60 FPS ADB capture mode (filtered CamX/CHI tags only, no private logs or app lists); Android app includes a standalone Wi-Fi button.
-- **Camera2 High-Speed Fixes (credit: `ddv88`)**: fixed `capture()` crash/skip for one-shot autofocus and tap-to-focus in `CameraConstrainedHighSpeedCaptureSession`, explicit `SENSOR_FRAME_DURATION` for high-speed capture, and safer `onConfigureFailed` fallback.
-- **Symmetric UDP + Huawei Kirin 30 FPS Fix (`VBR`) + Accurate FPS Filtering**: automatic Windows Firewall traversal on Public Wi-Fi, `BITRATE_MODE_VBR` across all framerates, silent-encoder `Tuning.MINIMAL` fallback, and strict FPS range filtering.
-- **Ultra Low-Latency Windows Decoder (`pipe:0` + `AUD` + `slice`)**: direct RTP → Annex-B depacketizer with Access Unit Delimiter (`AUD`), removing localhost UDP/SDP probing, frame-thread buffering and GPU→CPU readback — cuts average decode latency to **~20 ms** and increases 1080p60 throughput by 4×.
-- **Universal Camera1 & Camera2 API Selector + 60 FPS Fix**: choose `Auto`, `Camera2 API` or `Original Camera1 API` on Android and Windows; universal 60 FPS pipeline (clean `SessionConfiguration.sessionParameters`, `KEY_OPERATING_RATE`, `VBR` encoding, Qualcomm `video-hsr`, automatic EIS & idle Face Detection off at 60 FPS while keeping optical OIS).
+> **[⬇ Download Smart Installer `H3H-Cam-Setup.exe` (233 KB)](https://github.com/H3H-holylord/H3H-Cam/releases/latest/download/H3H-Cam-Setup.exe)** · **[📱 Android APK 5.0.8](https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.8/H3H-Cam-5.0.8.apk)** · **[📦 Latest Release](https://github.com/H3H-holylord/H3H-Cam/releases/latest)** · **[📖 Quick Start](docs/QUICKSTART.en.md)** · **[🐞 Report an Issue](https://github.com/H3H-holylord/H3H-Cam/issues)**
 
-- **Dual Studio Personas + Mini Controller**: switch on the fly between **Cine Rig** (dark broadcast monitor) and **Nordic Atelier** (warm tactile light mode), or collapse into a compact always-on-top **Mini Controller**.
-- **Smart Privacy Slate**: replace live video instantly with a studio card, blurred freeze-frame, custom image or black frame without dropping the stream.
-- **Phone Microphone Bridge (48 kHz / 16-bit PCM)**: stream phone audio over USB (ADB TCP), USB Direct (AOA) and Wi-Fi (UDP) with source selection, noise suppression, `-24…+24 dB` gain, `0…500 ms` sync delay, live VU meter, Windows audio output routing and `.mp4` muxing.
-- **Cinema Color & Scopes**: `.cube` 3D LUT loader + built-in film looks, live **Waveform / RGB Parade / Histogram** scopes, **False Color** exposure assist and smooth **A↔B Focus Pull**.
-- **OBS WebSocket v5 & Multi-Cam**: live ON-AIR Tally border, background scene eco-throttling, audio mute sync, and one-click **Camera #2** multi-instance support with custom Spout2 channel names.
-- **Upgraded Wi-Fi Discovery & VPN Bypass**: direct LAN phone discovery via **FIND** without ADB, `TRANSPORT_WIFI` socket binding to bypass active phone VPNs, TCP QR pairing fallback, PC NIC selector and built-in Wi-Fi APK sharing.
+---
 
-## Start here
+## Highlights
 
-1. Extract the **entire** Portable ZIP to a folder and run `H3HCam Receiver.exe` (keep `tools` and `models` next to the EXE).
-2. Install `H3H-Cam-5.0.5.apk` on your phone and grant **Camera** and **Microphone** permissions (via `Install-on-phone.cmd` over USB or via the built-in Wi-Fi APK QR link).
-3. **USB**: select **USB · via ADB → FIND → START**.
-   **Wi-Fi (no cable)**: open `H3H Cam 5.0` on the phone on the same LAN, select **Wi-Fi · RTP → FIND → START** (or use **QR Wi-Fi**).
-4. Enable **Virtual camera** for OBS, Zoom or Discord, and toggle **🎙️ MIC** to route phone microphone audio.
+- **Smart Modular Installer (`233 KB`) & `1.7 MB` Delta Updates**: `H3H-Cam-Setup.exe` runs natively on Windows 10/11 without .NET 8 or admin rights. Heavy runtimes (`FFmpeg`, `.NET 8 + DirectML`, `ADB`, `AI model`) are downloaded once with **SHA256** verification; future app updates via the in-app **`⬇ UPDATE`** button download only **~1.7 MB** instead of 262 MB.
+- **Smooth 60 FPS & GPU Hardware Decoding**: phone hardware encoding (`H.264` / `HEVC`) up to QHD/4K and 60 FPS, `-hwaccel auto` GPU decoding on Windows, direct `pipe:0` pipeline with clean IDR resync and zero latency drift under gaming load.
+- **USB or Cable-Free Wi-Fi (No USB Debugging Required)**: pair via **Wi-Fi QR code** or LAN **FIND** (with `TRANSPORT_WIFI` socket binding to bypass active phone VPNs and built-in Wi-Fi APK sharing), or connect via **USB (ADB)** / **USB Direct (AOA)**.
+- **Cinema Tools Built In (CineAtelier Studio)**:
+  - **GPU 3D LUT (`.cube`)** + built-in film looks (`Kodak 2383`, `ARRI Warm`, `Nordic Clean`), live **Waveform / RGB Parade / Histogram**, **False Color**, **Focus Peaking**, **Zebra**, and smooth **A↔B Focus Pull**.
+  - **Hardware AI Background (DirectML `u2netp`)**: portrait bokeh, studio spotlight, custom wallpaper, and **transparent Alpha background** for OBS via Spout2 without a green screen.
+  - **4K GPU Super Resolution**, **Auto-Framing** face tracking, **Smart Privacy Slate**, **OBS WebSocket v5** (ON-AIR Tally border, scene eco-throttling), **Multi-Cam (`+ Camera #2`)**, **Cine Rig / Nordic Atelier** themes, and an always-on-top **Mini Controller**.
+- **48 kHz / 16-bit PCM Phone Microphone**: streams phone audio over USB and Wi-Fi with noise suppression, `-24…+24 dB` gain, `0…500 ms` delay sync, live VU meter, Windows device routing, and `.mp4` recording.
+- **Camera1 / Camera2 API Selector & One-Click Diagnostics**: switch between `Camera2` and `Original Camera1 (60 FPS)` on devices with vendor FPS locks, plus anonymized one-click Camera2/CamX/CHI diagnostics sharing.
+
+---
+
+## What's New in 5.0.8
+
+- **GPU Decoding (`-hwaccel auto`) & Full 60 FPS Preview**: removed single-threaded `-thread_type slice` bottleneck on high-bitrate HEVC, restored smooth 60 FPS preview rendering, and optimized `CubeLut3D` & `PreviewSampler.SampleNv12`.
+- **Zero P-Frame Corruption on `pipe:0`**: replaced `DropOldest` on compressed access units with clean IDR resync and automatic queue flush on incoming keyframes.
+- **Smart Modular Installer & Delta OTA (`1.7 MB`)**: SHA256 module verification, automatic detection/migration of existing Portable installs, optional `AI` and `FFplay` modules, and built-in self-repair.
+- **Multi-Phone Picker & ADB Auto-Recovery**: populates the device dropdown even when 2+ USB phones are attached and automatically recovers from `protocol fault / connection reset` ADB daemon crashes.
+
+---
 
 ## Downloads
 
-[Full Portable 5.0.5](https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.5/H3H-Cam-5.0.5-Portable.zip) · [Android APK 5.0.5](https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.5/H3H-Cam-5.0.5.apk) · [SHA256SUMS.txt](https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.5/SHA256SUMS.txt)
+| File | Size | Description |
+|---|---:|---|
+| [**`H3H-Cam-Setup.exe`** — Recommended](https://github.com/H3H-holylord/H3H-Cam/releases/latest/download/H3H-Cam-Setup.exe) | 233 KB | **Smart Windows 10/11 Installer**: SHA256-verified modular setup; future updates download only **~1.7 MB** |
+| [**`H3H-Cam-5.0.8.apk`**](https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.8/H3H-Cam-5.0.8.apk) | 5.1 MB | **Android 8.0+** companion app (also installable via ADB from Setup or via Wi-Fi QR) |
+| [Full Offline `Portable.zip` (v5.0.5)](https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.5/H3H-Cam-5.0.5-Portable.zip) | 262 MB | All-in-one offline bundle (can be delta-updated to 5.0.8 in 1 click via `⬇ UPDATE`) |
+| [`SHA256SUMS.txt`](https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.8/SHA256SUMS.txt) · [`update-manifest.json`](https://github.com/H3H-holylord/H3H-Cam/releases/download/v5.0.8/update-manifest.json) | — | Release checksums and modular update manifest |
 
-**GPL-3.0.** Third-party components retain their own licenses: [THIRD_PARTY.md](THIRD_PARTY.md).
+---
 
-Created by [H3H / HolyLord](https://github.com/H3H-holylord).
+## Quick Start
+
+1. Download and run **[H3H-Cam-Setup.exe](https://github.com/H3H-holylord/H3H-Cam/releases/latest/download/H3H-Cam-Setup.exe)** — choose a folder and click **Install** (pointing it at an existing Portable folder reuses existing `FFmpeg`/`ADB`/`AI` files automatically).
+2. Install **`H3H-Cam-5.0.8.apk`** on your phone and grant **Camera** and **Microphone** permissions.
+3. **Wi-Fi (no cable / no USB debugging)**: open `H3H Cam` on your phone on the same LAN → click **QR / Wi-Fi Auto-Discovery** or **Wi-Fi → FIND → START**.
+   **USB**: connect a data cable with USB debugging enabled → **USB → FIND → START**.
+4. Enable **Virtual Camera** for Discord/Zoom/browsers or **Spout2** for zero-overhead OBS Studio capture.
+
+Full guide: [docs/QUICKSTART.en.md](docs/QUICKSTART.en.md) · Build from source: [docs/BUILD.md](docs/BUILD.md).
+
+**License: GPL-3.0.** Third-party notices: [THIRD_PARTY.md](THIRD_PARTY.md).  
+Created by **[H3H / HolyLord](https://github.com/H3H-holylord)**.
