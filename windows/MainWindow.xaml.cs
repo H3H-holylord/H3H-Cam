@@ -57,7 +57,6 @@ public partial class MainWindow : Window {
     private int previewFreezeCounter;
     private readonly byte[] scopeRenderBuffer = new byte[VideoScopesRenderer.ScopeWidth * VideoScopesRenderer.ScopeHeight * 4];
     private long lastScopeTickMs;
-    private long lastHeavyPreviewTickMs;
     private WifiDiscoveryService? wifiDiscovery;
     private ObsWebSocketClient? obsClient;
     private ObsLiveState lastObsState = new(false, "", false, false, false, false, "OBS не подключён");
@@ -1935,16 +1934,6 @@ public partial class MainWindow : Window {
                                         s.ColorProfile, s.Brightness, s.Contrast, s.Saturation,
                                         s.WbRedGain, s.WbGreenGain, s.WbBlueGain, s.LutPath, s.LutStrength);
                                     bool hasHeavyPreview = s.BackgroundEffect != "none" || s.SkinSmoothing || hasColor;
-                                    // Когда активен внешний GPU/VirtualCam вывод и включены CPU-эффекты/LUT в превью,
-                                    // ограничиваем перерисовку окошка превью до ~30 FPS, чтобы не отнимать CPU у 60 FPS видеопотока.
-                                    if (hasHeavyPreview && (s.SpoutOutput || s.VirtualCamera)) {
-                                        long nowPreviewMs = Environment.TickCount64;
-                                        if (nowPreviewMs - lastHeavyPreviewTickMs < 32) {
-                                            Interlocked.Exchange(ref renderingFrame, 0);
-                                            return;
-                                        }
-                                        lastHeavyPreviewTickMs = nowPreviewMs;
-                                    }
 
                                     if (lastUnmutedPreviewFrame == null || lastUnmutedPreviewFrame.Length != needed) {
                                         lastUnmutedPreviewFrame = new byte[needed];
@@ -2675,7 +2664,7 @@ public partial class MainWindow : Window {
             var apkPath = Directory.EnumerateFiles(AppContext.BaseDirectory, "H3H-Cam-*.apk")
                 .OrderByDescending(File.GetLastWriteTimeUtc)
                 .ThenByDescending(p => p, StringComparer.OrdinalIgnoreCase)
-                .FirstOrDefault() ?? Path.Combine(AppContext.BaseDirectory, "H3H-Cam-5.0.7.apk");
+                .FirstOrDefault() ?? Path.Combine(AppContext.BaseDirectory, "H3H-Cam-5.0.8.apk");
             var apkFileName = Path.GetFileName(apkPath);
             int apkPort = 0;
             if (File.Exists(apkPath)) {

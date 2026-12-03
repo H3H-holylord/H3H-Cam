@@ -77,6 +77,10 @@ public sealed class VirtualCameraOutput : IAsyncDisposable {
             isKeyframe = depacketizer.LastEmittedWasKeyframe;
         }
         if (au != null) {
+            if (isKeyframe && stdinChannel.Reader.Count >= 2) {
+                // Свежий IDR позволяет мгновенно сбросить накопившийся хвост очереди без артефактов.
+                while (stdinChannel.Reader.TryRead(out _)) { }
+            }
             if (!stdinChannel.Writer.TryWrite(au)) {
                 // Никогда не выбрасываем одиночный сжатый P-кадр: при переполнении очереди
                 // очищаем её целиком и восстанавливаемся строго с ближайшего IDR.
@@ -152,14 +156,14 @@ public sealed class VirtualCameraOutput : IAsyncDisposable {
                 var codecFmt = settings.Codec == "hevc" ? "hevc" : "h264";
                 var probe = settings.Codec == "hevc" ? "8192" : "4096";
                 depacketizer = new RtpAnnexBDepacketizer(codecFmt);
-                stdinChannel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(24) {
+                stdinChannel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(12) {
                     SingleReader = true,
                     FullMode = BoundedChannelFullMode.Wait
                 });
                 decoder = Processes.Start(settings.FfmpegPath, [
                     "-hide_banner", "-loglevel", "warning",
+                    "-hwaccel", "auto",
                     "-flags", "low_delay",
-                    "-thread_type", "slice", "-threads", "2",
                     "-analyzeduration", "0", "-probesize", probe,
                     "-f", codecFmt, "-i", "pipe:0",
                     "-map", "0:v:0", "-an",
@@ -174,8 +178,8 @@ public sealed class VirtualCameraOutput : IAsyncDisposable {
             } else {
                 decoder = Processes.Start(settings.FfmpegPath, [
                     "-hide_banner", "-loglevel", "warning", "-nostdin",
+                    "-hwaccel", "auto",
                     "-flags", "low_delay",
-                    "-thread_type", "slice", "-threads", "2",
                     "-analyzeduration", "50000", "-probesize", "65536",
                     "-protocol_whitelist", "file,udp,rtp",
                     "-buffer_size", "16777216", "-max_delay", "0", "-reorder_queue_size", "0",

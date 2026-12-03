@@ -8,8 +8,8 @@
     <RootNamespace>H3HCam.Setup</RootNamespace>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
-    <Version>5.0.7</Version>
-    <FileVersion>5.0.7.0</FileVersion>
+    <Version>5.0.8</Version>
+    <FileVersion>5.0.8.0</FileVersion>
     <AssemblyTitle>H3H Cam Smart Installer</AssemblyTitle>
     <Product>H3H Cam</Product>
     <Company>H3H-holylord</Company>

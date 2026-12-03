@@ -42,6 +42,9 @@ public sealed class PreviewDecoder : IAsyncDisposable {
             isKeyframe = dep.LastEmittedWasKeyframe;
         }
         if (au != null) {
+            if (isKeyframe && ch.Reader.Count >= 2) {
+                while (ch.Reader.TryRead(out _)) { }
+            }
             if (!ch.Writer.TryWrite(au)) {
                 while (ch.Reader.TryRead(out _)) { }
                 if (isKeyframe) {
@@ -83,15 +86,15 @@ public sealed class PreviewDecoder : IAsyncDisposable {
                     lock (depacketizerLock) {
                         depacketizer = new RtpAnnexBDepacketizer(codecFmt);
                     }
-                    var ch = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(24) {
+                    var ch = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(12) {
                         SingleReader = true,
                         FullMode = BoundedChannelFullMode.Wait
                     });
                     stdinChannel = ch;
                     decoder = Processes.Start(settings.FfmpegPath, [
                         "-hide_banner", "-loglevel", "warning",
+                        "-hwaccel", "auto",
                         "-flags", "low_delay",
-                        "-thread_type", "slice", "-threads", "2",
                         "-analyzeduration", "0", "-probesize", probe,
                         "-f", codecFmt, "-i", "pipe:0",
                         "-map", "0:v:0", "-an",
@@ -122,7 +125,8 @@ public sealed class PreviewDecoder : IAsyncDisposable {
                 } else {
                     decoder = Processes.Start(settings.FfmpegPath, [
                         "-hide_banner", "-loglevel", "warning", "-nostdin",
-                        "-flags", "low_delay", "-thread_type", "slice", "-threads", "2",
+                        "-hwaccel", "auto",
+                        "-flags", "low_delay",
                         "-analyzeduration", "50000", "-probesize", "65536",
                         "-protocol_whitelist", "file,udp,rtp",
                         "-buffer_size", "8388608", "-max_delay", "0", "-reorder_queue_size", "0",
